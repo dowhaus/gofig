@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/dowhaus/gofig/compare/v0.2.0...v0.3.0) (2026-12-05)
+
+
+### Features
+
+* **config:** support top-level defaults for unmapped and mapped hosts ([#12](https://github.com/dowhaus/gofig/issues/12)) ([67e4f4a](https://github.com/dowhaus/gofig/commit/67e4f4aa82334fc4539fec62f80c8afa82c5391e))
+
 ## [0.2.0](https://github.com/dowhaus/gofig/compare/v0.1.1...v0.2.0) (2026-12-05)
 
 
