@@ -193,7 +193,7 @@ func TestLoadDecryptsAgeSecretFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recip, err := age.ParseX25519Recipient(pub)
+	recip, err := age.ParseHybridRecipient(pub)
 	if err != nil {
 		t.Fatal(err)
 	}

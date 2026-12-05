@@ -18,14 +18,14 @@ func KeyPath(configDir string) string {
 	return filepath.Join(filepath.Dir(configDir), "age.key")
 }
 
-// EnsureKey creates an X25519 age identity at path when it does not exist,
+// EnsureKey creates a hybrid age identity at path when it does not exist,
 // or returns the public key of the existing identity without modifying it.
 func EnsureKey(path string) (pub string, created bool, err error) {
-	return EnsureKeyWithGenerator(path, age.GenerateX25519Identity)
+	return EnsureKeyWithGenerator(path, age.GenerateHybridIdentity)
 }
 
 // EnsureKeyWithGenerator is EnsureKey with an injectable key generator for tests.
-func EnsureKeyWithGenerator(path string, gen func() (*age.X25519Identity, error)) (pub string, created bool, err error) {
+func EnsureKeyWithGenerator(path string, gen func() (*age.HybridIdentity, error)) (pub string, created bool, err error) {
 	if _, err := os.Stat(path); err == nil {
 		pub, err := readPublicKey(path)
 		if err != nil {
@@ -85,11 +85,21 @@ func readPublicKey(path string) (string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		id, err := age.ParseX25519Identity(line)
+		ids, err := age.ParseIdentities(strings.NewReader(line))
 		if err != nil {
 			return "", fmt.Errorf("parse age key %s: %w", path, err)
 		}
-		return id.Recipient().String(), nil
+		if len(ids) == 0 {
+			return "", fmt.Errorf("no age identity found in %s", path)
+		}
+		switch id := ids[0].(type) {
+		case *age.HybridIdentity:
+			return id.Recipient().String(), nil
+		case *age.X25519Identity:
+			return id.Recipient().String(), nil
+		default:
+			return "", fmt.Errorf("unsupported age identity type %T in %s", id, path)
+		}
 	}
 	return "", fmt.Errorf("no age identity found in %s", path)
 }

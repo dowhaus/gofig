@@ -113,7 +113,7 @@ use `{{.Host}}`, `{{.Roles}}`, and `{{.Vars.key}}`.
 
 ### Encrypted secrets (`age`)
 
-`gofig init` generates a dedicated host X25519 key at `/etc/gofig/age.key`
+`gofig init` generates a dedicated post-quantum hybrid age key at `/etc/gofig/age.key`
 (`0600`) and prints its `age1...` public key. Encrypt secret files on your
 workstation to both your own `age` public key and the target host's key:
 

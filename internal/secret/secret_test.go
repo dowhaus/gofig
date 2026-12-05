@@ -15,7 +15,7 @@ import (
 
 func encryptFor(t *testing.T, pub string, plain []byte, armored bool) []byte {
 	t.Helper()
-	r, err := age.ParseX25519Recipient(pub)
+	r, err := age.ParseHybridRecipient(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestEnsureKeyErrors(t *testing.T) {
 	}
 
 	// Generator error.
-	if _, _, err := secret.EnsureKeyWithGenerator(filepath.Join(t.TempDir(), "age.key"), func() (*age.X25519Identity, error) {
+	if _, _, err := secret.EnsureKeyWithGenerator(filepath.Join(t.TempDir(), "age.key"), func() (*age.HybridIdentity, error) {
 		return nil, errors.New("rand failed")
 	}); err == nil {
 		t.Fatal("expected generator error")
