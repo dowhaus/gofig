@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,6 +48,10 @@ type Git interface {
 	ResetHard(ctx context.Context, dir, key, ref string) error
 	Clean(ctx context.Context, dir, key string) error
 	Clone(ctx context.Context, url, dir, key string) error
+	InitRemote(ctx context.Context, url, dir string) error
+	RemoteDefault(ctx context.Context, dir, key string) (string, string, error)
+	CheckoutTrack(ctx context.Context, dir, key, branch string) error
+	GenerateKey(ctx context.Context, path, comment string) (string, error)
 }
 
 type gitRepo struct{}
@@ -77,6 +82,18 @@ func (gitRepo) Clean(ctx context.Context, dir, key string) error {
 }
 func (gitRepo) Clone(ctx context.Context, url, dir, key string) error {
 	return git.Clone(ctx, url, dir, key)
+}
+func (gitRepo) InitRemote(ctx context.Context, url, dir string) error {
+	return git.InitRemote(ctx, url, dir)
+}
+func (gitRepo) RemoteDefault(ctx context.Context, dir, key string) (string, string, error) {
+	return git.RemoteDefault(ctx, dir, key)
+}
+func (gitRepo) CheckoutTrack(ctx context.Context, dir, key, branch string) error {
+	return git.CheckoutTrack(ctx, dir, key, branch)
+}
+func (gitRepo) GenerateKey(ctx context.Context, path, comment string) (string, error) {
+	return git.GenerateKey(ctx, path, comment)
 }
 
 // SyncOptions controls optional preview output during Sync.
@@ -229,7 +246,7 @@ func (r *Runner) Sync(ctx context.Context, opts SyncOptions) error {
 	}
 	local, err := r.git.Head(ctx, r.configDir, r.keyPath)
 	if err != nil {
-		return fmt.Errorf("read config HEAD: %w", err)
+		return r.syncUnborn(ctx, opts, err)
 	}
 	remote, err := r.git.Upstream(ctx, r.configDir, r.keyPath)
 	if err != nil {
@@ -280,6 +297,27 @@ func (r *Runner) Sync(ctx context.Context, opts SyncOptions) error {
 	return nil
 }
 
+func (r *Runner) syncUnborn(ctx context.Context, opts SyncOptions, headErr error) error {
+	branch, remote, err := r.git.RemoteDefault(ctx, r.configDir, r.keyPath)
+	if err != nil {
+		return fmt.Errorf("read config HEAD: %w", headErr)
+	}
+	if opts.Plan {
+		if err := r.planRef(ctx, remote); err != nil {
+			return err
+		}
+	}
+	if !r.update {
+		r.summary.AddLinef("config update available: (uninitialized) -> %s; pass -u to pull", short(remote))
+		return nil
+	}
+	if err := r.git.CheckoutTrack(ctx, r.configDir, r.keyPath, branch); err != nil {
+		return fmt.Errorf("checkout config repo: %w", err)
+	}
+	r.summary.AddLinef("config initialized at %s (%s)", short(remote), branch)
+	return nil
+}
+
 func (r *Runner) planRef(ctx context.Context, ref string) error {
 	tmp, err := os.MkdirTemp("", "gofig-plan-*")
 	if err != nil {
@@ -298,26 +336,99 @@ func (r *Runner) planRef(ctx context.Context, ref string) error {
 	return nil
 }
 
-// Init clones the config repo and creates the host identity when update mode
-// is enabled.
+// Init prepares the host for gofig when update mode is enabled. If keyPath is
+// set and does not exist yet, Init generates a deploy keypair, creates the host
+// identity, configures the empty git repo remote, and prints the public key and
+// next steps so the user can add the deploy key before running `gofig sync -u`.
+// If keyPath is empty or already exists, Init clones repoURL directly.
 func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	if repoURL == "" {
 		return errors.New("repo URL is required")
 	}
+	needKey := false
+	if r.keyPath != "" {
+		_, err := os.Stat(r.keyPath)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return err
+			}
+			needKey = true
+		}
+	}
 	if !r.update {
-		r.summary.AddLinef("would clone %s into %s", repoURL, r.configDir)
+		if needKey {
+			r.summary.AddLinef("would generate deploy key at %s", r.keyPath)
+			r.summary.AddLinef("would initialize %s with remote %s", r.configDir, repoURL)
+		} else {
+			r.summary.AddLinef("would clone %s into %s", repoURL, r.configDir)
+		}
 		r.summary.AddLinef("would ensure host identity at %s", r.identityPath)
 		return nil
 	}
-	if err := r.git.Clone(ctx, repoURL, r.configDir, r.keyPath); err != nil {
+	if err := os.MkdirAll(filepath.Dir(r.identityPath), 0700); err != nil {
 		return err
 	}
 	if err := identity.Ensure(r.identityPath); err != nil {
 		return err
 	}
+	hostID, err := readIdentity(r.identityPath)
+	if err != nil {
+		return err
+	}
+	if needKey {
+		pub, err := r.git.GenerateKey(ctx, r.keyPath, keyComment())
+		if err != nil {
+			return fmt.Errorf("generate deploy key: %w", err)
+		}
+		if err := r.git.InitRemote(ctx, repoURL, r.configDir); err != nil {
+			return err
+		}
+		r.summary.AddLinef("created deploy key at %s", r.keyPath)
+		r.summary.AddLinef("host identity: %s (%s)", hostID, r.identityPath)
+		r.summary.AddLinef("initialized config repo at %s -> %s", r.configDir, repoURL)
+		if keysURL := deployKeysURL(repoURL); keysURL != "" {
+			r.summary.AddLinef("add this read-only deploy key at %s:", keysURL)
+		} else {
+			r.summary.AddLinef("add this read-only deploy key to %s:", repoURL)
+		}
+		r.summary.AddLine(pub)
+		r.summary.AddLine("then run: gofig sync -u")
+		return nil
+	}
+	if err := r.git.Clone(ctx, repoURL, r.configDir, r.keyPath); err != nil {
+		return err
+	}
 	r.summary.AddLinef("cloned %s into %s", repoURL, r.configDir)
-	r.summary.AddLinef("host identity at %s", r.identityPath)
+	r.summary.AddLinef("host identity: %s (%s)", hostID, r.identityPath)
 	return nil
+}
+
+func readIdentity(path string) (string, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // path is the configured host identity file
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func keyComment() string {
+	comment := "gofig"
+	if host, err := os.Hostname(); err == nil && host != "" {
+		comment = "gofig@" + host
+	}
+	return comment
+}
+
+func deployKeysURL(repoURL string) string {
+	for _, prefix := range []string{"git@github.com:", "https://github.com/"} {
+		if slug, ok := strings.CutPrefix(repoURL, prefix); ok {
+			slug = strings.TrimSuffix(slug, ".git")
+			if slug != "" {
+				return "https://github.com/" + slug + "/settings/keys"
+			}
+		}
+	}
+	return ""
 }
 
 // History lists filebucket entries without creating the bucket root.

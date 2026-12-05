@@ -275,3 +275,117 @@ func TestCloneUnreadableDirectory(t *testing.T) {
 		t.Fatal("expected a read error")
 	}
 }
+
+func TestInitRemoteAndBootstrapSync(t *testing.T) {
+	src := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "config")
+	ctx := context.Background()
+
+	if err := git.InitRemote(ctx, src, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Fetch(ctx, dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	branch, hash, err := git.RemoteDefault(ctx, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if branch == "" || hash == "" {
+		t.Fatalf("branch=%q hash=%q", branch, hash)
+	}
+	if err := git.CheckoutTrack(ctx, dir, "", branch); err != nil {
+		t.Fatal(err)
+	}
+	head, err := git.Head(ctx, dir, "")
+	if err != nil || head != hash {
+		t.Fatalf("head=%q want %q (%v)", head, hash, err)
+	}
+	upstream, err := git.Upstream(ctx, dir, "")
+	if err != nil || upstream != hash {
+		t.Fatalf("upstream=%q want %q (%v)", upstream, hash, err)
+	}
+}
+
+func TestInitRemoteFailures(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "keep"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.InitRemote(context.Background(), "unused", dir); err == nil {
+		t.Fatal("expected non-empty dir error")
+	}
+
+	t.Setenv("PATH", "")
+	if err := git.InitRemote(context.Background(), "unused", filepath.Join(t.TempDir(), "cfg")); err == nil {
+		t.Fatal("expected git init error")
+	}
+}
+
+func TestRemoteDefaultFailures(t *testing.T) {
+	ctx := context.Background()
+	if _, _, err := git.RemoteDefault(ctx, filepath.Join(t.TempDir(), "missing"), ""); err == nil {
+		t.Fatal("expected set-head error")
+	}
+
+	// Fake git where remote set-head succeeds, symbolic-ref fails, and then rev-parse fails.
+	fakeBin := t.TempDir()
+	script := filepath.Join(fakeBin, "git")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncase \"$*\" in\n  *symbolic-ref*) exit 1;;\n  *) exit 0;;\nesac\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin)
+	if _, _, err := git.RemoteDefault(ctx, t.TempDir(), ""); err == nil {
+		t.Fatal("expected symbolic-ref error")
+	}
+
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncase \"$*\" in\n  *symbolic-ref*) echo origin/main; exit 0;;\n  *rev-parse*) exit 1;;\n  *) exit 0;;\nesac\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := git.RemoteDefault(ctx, t.TempDir(), ""); err == nil {
+		t.Fatal("expected rev-parse error")
+	}
+}
+
+func TestGenerateKey(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "gofig", "deploy_key")
+	pub, err := git.GenerateKey(context.Background(), keyPath, "gofig@test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(pub, "ssh-ed25519 ") || !strings.Contains(pub, "gofig@test") {
+		t.Fatalf("unexpected pub key: %q", pub)
+	}
+	st, err := os.Stat(filepath.Dir(keyPath))
+	if err != nil || st.Mode().Perm() != 0700 {
+		t.Fatalf("dir perm = %v, %v", st.Mode().Perm(), err)
+	}
+}
+
+func TestGenerateKeyFailures(t *testing.T) {
+	ctx := context.Background()
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.GenerateKey(ctx, filepath.Join(file, "key"), "c"); err == nil {
+		t.Fatal("expected mkdir error")
+	}
+
+	fakeBin := t.TempDir()
+	script := filepath.Join(fakeBin, "ssh-keygen")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin)
+	if _, err := git.GenerateKey(ctx, filepath.Join(t.TempDir(), "key"), "c"); err == nil {
+		t.Fatal("expected ssh-keygen error")
+	}
+
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.GenerateKey(ctx, filepath.Join(t.TempDir(), "key"), "c"); err == nil {
+		t.Fatal("expected missing pub file error")
+	}
+}

@@ -16,7 +16,7 @@ func RootCmd(c *apprun.Cmd) func() error {
 	c.RegisterPersistentString("key", "", defaultKeyPath, "read-only GitHub deploy key")
 	c.RegisterPersistentBool("yes", "y", false, "skip run confirmation")
 
-	c.AddSubCommand("init", "clone the config repo and create a host identity", initCmd)
+	c.AddSubCommand("init", "generate deploy key, host identity, and config repo (use -u to write)", initCmd)
 	c.AddSubCommand("sync", "check or pull the config repo (use -u to write)", syncCmd)
 	c.AddSubCommand("run", "plan or converge against the local config (use -u to write)", runCmd)
 	c.AddSubCommand("history", "list filebucket entries", historyCmd)

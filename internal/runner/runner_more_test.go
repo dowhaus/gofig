@@ -13,21 +13,28 @@ import (
 )
 
 type fakeGit struct {
-	fetchErr    error
-	headErr     error
-	upstreamErr error
-	dirtyErr    error
-	diffErr     error
-	extractErr  error
-	resetErr    error
-	cleanErr    error
-	cloneErr    error
-	head        string
-	upstream    string
-	dirty       bool
-	diff        string
-	resetRef    string
-	cloned      bool
+	fetchErr         error
+	headErr          error
+	upstreamErr      error
+	dirtyErr         error
+	diffErr          error
+	extractErr       error
+	resetErr         error
+	cleanErr         error
+	cloneErr         error
+	initRemoteErr    error
+	remoteDefaultErr error
+	checkoutTrackErr error
+	generateKeyErr   error
+	head             string
+	upstream         string
+	defaultBranch    string
+	defaultHash      string
+	pubKey           string
+	dirty            bool
+	diff             string
+	resetRef         string
+	cloned           bool
 }
 
 func (f *fakeGit) Fetch(context.Context, string, string) error { return f.fetchErr }
@@ -54,6 +61,19 @@ func (f *fakeGit) Clean(context.Context, string, string) error { return f.cleanE
 func (f *fakeGit) Clone(context.Context, string, string, string) error {
 	f.cloned = true
 	return f.cloneErr
+}
+func (f *fakeGit) InitRemote(context.Context, string, string) error { return f.initRemoteErr }
+func (f *fakeGit) RemoteDefault(context.Context, string, string) (string, string, error) {
+	if f.remoteDefaultErr != nil {
+		return "", "", f.remoteDefaultErr
+	}
+	return f.defaultBranch, f.defaultHash, nil
+}
+func (f *fakeGit) CheckoutTrack(context.Context, string, string, string) error {
+	return f.checkoutTrackErr
+}
+func (f *fakeGit) GenerateKey(context.Context, string, string) (string, error) {
+	return f.pubKey, f.generateKeyErr
 }
 
 func syncRunner(t *testing.T, g runner.Git, opts ...runner.Option) *runner.Runner {
@@ -84,9 +104,31 @@ func TestSyncFetchError(t *testing.T) {
 }
 
 func TestSyncHeadError(t *testing.T) {
-	r := syncRunner(t, &fakeGit{headErr: errors.New("head")})
+	r := syncRunner(t, &fakeGit{headErr: errors.New("head"), remoteDefaultErr: errors.New("no remote")})
 	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
 		t.Fatal("expected a head error")
+	}
+}
+
+func TestSyncUnbornErrors(t *testing.T) {
+	r := syncRunner(t, &fakeGit{
+		headErr:       errors.New("unborn"),
+		defaultBranch: "main",
+		defaultHash:   "aaaaaaaaaaaa",
+		extractErr:    errors.New("extract"),
+	})
+	if err := r.Sync(context.Background(), runner.SyncOptions{Plan: true}); err == nil {
+		t.Fatal("expected unborn plan error")
+	}
+
+	r = syncRunner(t, &fakeGit{
+		headErr:          errors.New("unborn"),
+		defaultBranch:    "main",
+		defaultHash:      "aaaaaaaaaaaa",
+		checkoutTrackErr: errors.New("checkout"),
+	}, runner.WithUpdate(true))
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected unborn checkout error")
 	}
 }
 
@@ -383,6 +425,94 @@ func TestInitWithUpdateReportsCloneError(t *testing.T) {
 	}
 	if err := r.Init(context.Background(), "unused"); err == nil {
 		t.Fatal("expected a clone error")
+	}
+}
+
+func TestInitWithKeyGenGithubURLAndErrors(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	missingKey := filepath.Join(base, "deploy_key")
+
+	// GitHub deploy keys URL derivation.
+	s := newSummary()
+	r, err := runner.New(filepath.Join(base, "cfg1"), filepath.Join(base, "bucket"), missingKey,
+		runner.WithGit(&fakeGit{pubKey: "ssh-ed25519 AAAA test"}),
+		runner.WithUpdate(true),
+		runner.WithSummary(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("https://github.com/dowhaus/gofig-dowhaus/settings/keys") {
+		t.Fatalf("missing github deploy keys URL:\n%s", s.text())
+	}
+
+	// Non-NotExist stat error on keyPath.
+	r, err = runner.New(filepath.Join(base, "cfg2"), filepath.Join(base, "bucket"), "/dev/null/key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err == nil {
+		t.Fatal("expected key stat error")
+	}
+
+	// GenerateKey error.
+	r, err = runner.New(filepath.Join(base, "cfg3"), filepath.Join(base, "bucket"), missingKey,
+		runner.WithGit(&fakeGit{generateKeyErr: errors.New("keygen")}),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err == nil {
+		t.Fatal("expected keygen error")
+	}
+
+	// InitRemote error.
+	r, err = runner.New(filepath.Join(base, "cfg4"), filepath.Join(base, "bucket"), missingKey,
+		runner.WithGit(&fakeGit{pubKey: "ssh-ed25519 AAAA", initRemoteErr: errors.New("init")}),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err == nil {
+		t.Fatal("expected initRemote error")
+	}
+
+	// Identity Ensure error when identity dir is read-only.
+	if os.Geteuid() != 0 {
+		roDir := filepath.Join(base, "ro")
+		if err := os.MkdirAll(roDir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0700) })
+		r, err = runner.New(filepath.Join(base, "cfg5"), filepath.Join(base, "bucket"), "",
+			runner.WithIdentityPath(filepath.Join(roDir, "identity")),
+			runner.WithGit(&fakeGit{}),
+			runner.WithUpdate(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err == nil {
+			t.Fatal("expected identity ensure error")
+		}
+	}
+
+	// Identity read error when identity path is a directory.
+	idDir := filepath.Join(base, "id-dir")
+	if err := os.MkdirAll(idDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r, err = runner.New(filepath.Join(base, "cfg6"), filepath.Join(base, "bucket"), "",
+		runner.WithIdentityPath(idDir),
+		runner.WithGit(&fakeGit{}),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err == nil {
+		t.Fatal("expected identity read error")
 	}
 }
 
