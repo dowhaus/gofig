@@ -1,0 +1,28 @@
+version: '3'
+
+tasks:
+  fmt:
+    cmds:
+      - test -z "$(gofmt -l .)"
+  test:
+    cmds:
+      - go test -race -cover ./...
+  vet:
+    cmds:
+      - go vet ./...
+  build:
+    cmds:
+      - go build -o bin/gofig ./cmd/gofig
+  lint:
+    cmds:
+      - golangci-lint run ./...
+  secrets:
+    desc: Scan the whole tree for accidentally committed secrets.
+    cmds:
+      - gitleaks detect --no-banner
+  all:
+    cmds:
+      - task: fmt
+      - task: test
+      - task: vet
+      - task: build

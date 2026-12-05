@@ -1,0 +1,29 @@
+// Package cmd wires gofig subcommands into apprun.
+package cmd
+
+import "github.com/dowhaus/apprun"
+
+const (
+	defaultConfigDir  = "/etc/gofig/config"
+	defaultBucketRoot = "/var/lib/gofig/bucket"
+	defaultKeyPath    = "/etc/gofig/deploy_key"
+)
+
+// RootCmd registers persistent flags and gofig subcommands.
+func RootCmd(c *apprun.Cmd) func() error {
+	c.RegisterPersistentString("config-dir", "", defaultConfigDir, "config repo directory")
+	c.RegisterPersistentString("bucket", "", defaultBucketRoot, "filebucket root")
+	c.RegisterPersistentString("key", "", defaultKeyPath, "read-only GitHub deploy key")
+	c.RegisterPersistentBool("yes", "y", false, "skip run confirmation")
+
+	c.AddSubCommand("init", "clone the config repo and create a host identity", initCmd)
+	c.AddSubCommand("sync", "check or pull the config repo (use -u to write)", syncCmd)
+	c.AddSubCommand("run", "plan or converge against the local config (use -u to write)", runCmd)
+	c.AddSubCommand("history", "list filebucket entries", historyCmd)
+	c.AddSubCommand("revert", "restore a filebucket entry to a target (use -u to write)", revertCmd)
+	c.AddSubCommand("gc", "prune old filebucket entries (use -u to write)", gcCmd)
+	c.AddSubCommand("doctor", "check bootstrap prerequisites", doctorCmd)
+
+	// No root action: bare `gofig` prints help.
+	return nil
+}

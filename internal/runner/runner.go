@@ -1,0 +1,420 @@
+// Package runner coordinates config loading, planning, applying, and repo
+// updates for gofig commands.
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/dowhaus/gofig/internal/bucket"
+	"github.com/dowhaus/gofig/internal/config"
+	"github.com/dowhaus/gofig/internal/engine"
+	"github.com/dowhaus/gofig/internal/git"
+	"github.com/dowhaus/gofig/internal/identity"
+	"github.com/dowhaus/gofig/internal/resource"
+)
+
+// Summary is the subset of apprun's run summary used by gofig.
+type Summary interface {
+	AddLine(string)
+	AddLinef(string, ...any)
+	AddWarning(string)
+	SetCounter(string, int64)
+	SetField(string, any)
+}
+
+type noopSummary struct{}
+
+func (noopSummary) AddLine(string)           {}
+func (noopSummary) AddLinef(string, ...any)  {}
+func (noopSummary) AddWarning(string)        {}
+func (noopSummary) SetCounter(string, int64) {}
+func (noopSummary) SetField(string, any)     {}
+
+// Git is the version-control operations Runner needs.
+type Git interface {
+	Fetch(ctx context.Context, dir, key string) error
+	Head(ctx context.Context, dir, key string) (string, error)
+	Upstream(ctx context.Context, dir, key string) (string, error)
+	Dirty(ctx context.Context, dir, key string) (bool, error)
+	Diff(ctx context.Context, dir, key, ref string) (string, error)
+	Extract(ctx context.Context, dir, key, ref, dest string) error
+	ResetHard(ctx context.Context, dir, key, ref string) error
+	Clean(ctx context.Context, dir, key string) error
+	Clone(ctx context.Context, url, dir, key string) error
+}
+
+type gitRepo struct{}
+
+func (gitRepo) Fetch(ctx context.Context, dir, key string) error {
+	return git.Fetch(ctx, dir, key)
+}
+func (gitRepo) Head(ctx context.Context, dir, key string) (string, error) {
+	return git.Head(ctx, dir, key)
+}
+func (gitRepo) Upstream(ctx context.Context, dir, key string) (string, error) {
+	return git.Upstream(ctx, dir, key)
+}
+func (gitRepo) Dirty(ctx context.Context, dir, key string) (bool, error) {
+	return git.Dirty(ctx, dir, key)
+}
+func (gitRepo) Diff(ctx context.Context, dir, key, ref string) (string, error) {
+	return git.Diff(ctx, dir, key, ref)
+}
+func (gitRepo) Extract(ctx context.Context, dir, key, ref, dest string) error {
+	return git.Extract(ctx, dir, key, ref, dest)
+}
+func (gitRepo) ResetHard(ctx context.Context, dir, key, ref string) error {
+	return git.ResetHard(ctx, dir, key, ref)
+}
+func (gitRepo) Clean(ctx context.Context, dir, key string) error {
+	return git.Clean(ctx, dir, key)
+}
+func (gitRepo) Clone(ctx context.Context, url, dir, key string) error {
+	return git.Clone(ctx, url, dir, key)
+}
+
+// SyncOptions controls optional preview output during Sync.
+type SyncOptions struct {
+	Diff bool
+	Plan bool
+}
+
+// Runner holds the paths and output settings shared by gofig commands.
+type Runner struct {
+	configDir    string
+	bucketRoot   string
+	bucket       *bucket.Bucket
+	keyPath      string
+	identityPath string
+	update       bool
+	errOut       io.Writer
+	in           io.Reader
+	summary      Summary
+	git          Git
+}
+
+// Option configures a Runner.
+type Option func(*Runner)
+
+// WithIdentityPath overrides the host identity file path.
+func WithIdentityPath(path string) Option {
+	return func(r *Runner) {
+		if path != "" {
+			r.identityPath = path
+		}
+	}
+}
+
+// WithUpdate enables write operations. Without it, commands run read-only.
+func WithUpdate(update bool) Option {
+	return func(r *Runner) { r.update = update }
+}
+
+// WithInput overrides standard input used for run confirmation.
+func WithInput(in io.Reader) Option {
+	return func(r *Runner) {
+		if in != nil {
+			r.in = in
+		}
+	}
+}
+
+// WithErrorOutput overrides the writer used for prompts.
+func WithErrorOutput(out io.Writer) Option {
+	return func(r *Runner) {
+		if out != nil {
+			r.errOut = out
+		}
+	}
+}
+
+// WithSummary sets the apprun run summary used for user-facing output.
+func WithSummary(summary Summary) Option {
+	return func(r *Runner) {
+		if summary != nil {
+			r.summary = summary
+		}
+	}
+}
+
+// WithGit overrides the version-control operations used to sync the config repo.
+func WithGit(g Git) Option {
+	return func(r *Runner) {
+		if g != nil {
+			r.git = g
+		}
+	}
+}
+
+// New constructs a Runner. The config and bucket paths are required.
+func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error) {
+	if configDir == "" {
+		return nil, errors.New("config directory is required")
+	}
+	b, err := bucket.Open(bucketRoot)
+	if err != nil {
+		return nil, err
+	}
+	r := &Runner{
+		configDir:    configDir,
+		bucketRoot:   bucketRoot,
+		bucket:       b,
+		keyPath:      keyPath,
+		identityPath: identity.Path(configDir),
+		errOut:       os.Stderr,
+		in:           os.Stdin,
+		summary:      noopSummary{},
+		git:          gitRepo{},
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(r)
+		}
+	}
+	return r, nil
+}
+
+// Run plans drift against the local config directory and applies it when update
+// mode is enabled. It never touches git or the network.
+func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
+	if _, err := os.Stat(r.configDir); err != nil {
+		return fmt.Errorf("config repo %s is unavailable; run `gofig init -u -r <repo>`: %w", r.configDir, err)
+	}
+	rs, changes, err := r.planDir(ctx, r.configDir)
+	if err != nil {
+		return err
+	}
+	r.reportPlan(changes)
+	if !r.update {
+		r.summary.AddLinef("dry run: %d resource(s) would change; pass --update (-u) to apply", countDrift(changes))
+		return nil
+	}
+	if !engine.HasDrift(changes) {
+		r.summary.AddLine("no changes needed")
+		return nil
+	}
+	results, err := r.apply(ctx, rs, changes, assumeYes)
+	if err != nil {
+		return err
+	}
+	changed := 0
+	for _, result := range results {
+		if result.Changed {
+			changed++
+			r.summary.AddLinef("changed %s", result.ID)
+		}
+	}
+	r.summary.SetCounter("changed", int64(changed))
+	return nil
+}
+
+// Sync fetches the upstream config hash and brings the checkout up to date in
+// update mode. It hard-resets local modifications because the config repo is a
+// managed mirror, not a development checkout. When opts.Diff is true, the
+// unified diff against upstream is included in the summary. When opts.Plan is
+// true, upstream is extracted to a temporary directory and planned before any
+// checkout reset.
+func (r *Runner) Sync(ctx context.Context, opts SyncOptions) error {
+	if _, err := os.Stat(r.configDir); err != nil {
+		return fmt.Errorf("config repo %s is unavailable; run `gofig init -u -r <repo>`: %w", r.configDir, err)
+	}
+	if err := r.git.Fetch(ctx, r.configDir, r.keyPath); err != nil {
+		return fmt.Errorf("fetch config repo: %w", err)
+	}
+	local, err := r.git.Head(ctx, r.configDir, r.keyPath)
+	if err != nil {
+		return fmt.Errorf("read config HEAD: %w", err)
+	}
+	remote, err := r.git.Upstream(ctx, r.configDir, r.keyPath)
+	if err != nil {
+		return fmt.Errorf("read config upstream: %w", err)
+	}
+	dirty, err := r.git.Dirty(ctx, r.configDir, r.keyPath)
+	if err != nil {
+		return fmt.Errorf("read config status: %w", err)
+	}
+	if opts.Diff && (local != remote || dirty) {
+		diff, err := r.git.Diff(ctx, r.configDir, r.keyPath, remote)
+		if err != nil {
+			return fmt.Errorf("diff config repo: %w", err)
+		}
+		if diff != "" {
+			for line := range strings.SplitSeq(diff, "\n") {
+				r.summary.AddLine(line)
+			}
+		}
+	}
+	if opts.Plan {
+		if err := r.planRef(ctx, remote); err != nil {
+			return err
+		}
+	}
+	if !r.update {
+		if dirty {
+			r.summary.AddWarning("config checkout has local modifications; --update (-u) will reset them")
+		}
+		if local != remote {
+			r.summary.AddLinef("config update available: %s -> %s; pass -u to pull", short(local), short(remote))
+		} else if !dirty {
+			r.summary.AddLine("config up to date at " + short(local))
+		}
+		return nil
+	}
+	if local == remote && !dirty {
+		r.summary.AddLine("config up to date at " + short(local))
+		return nil
+	}
+	if err := r.git.ResetHard(ctx, r.configDir, r.keyPath, remote); err != nil {
+		return fmt.Errorf("sync config repo: %w", err)
+	}
+	if err := r.git.Clean(ctx, r.configDir, r.keyPath); err != nil {
+		return fmt.Errorf("clean config repo: %w", err)
+	}
+	r.summary.AddLinef("config reset to %s", short(remote))
+	return nil
+}
+
+func (r *Runner) planRef(ctx context.Context, ref string) error {
+	tmp, err := os.MkdirTemp("", "gofig-plan-*")
+	if err != nil {
+		return fmt.Errorf("create temp dir for upstream plan: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	if err := r.git.Extract(ctx, r.configDir, r.keyPath, ref, tmp); err != nil {
+		return fmt.Errorf("extract config repo: %w", err)
+	}
+	_, changes, err := r.planDir(ctx, tmp)
+	if err != nil {
+		return err
+	}
+	r.reportPlan(changes)
+	r.summary.AddLinef("upstream plan (%s): %d resource(s) would change", short(ref), countDrift(changes))
+	return nil
+}
+
+// Init clones the config repo and creates the host identity when update mode
+// is enabled.
+func (r *Runner) Init(ctx context.Context, repoURL string) error {
+	if repoURL == "" {
+		return errors.New("repo URL is required")
+	}
+	if !r.update {
+		r.summary.AddLinef("would clone %s into %s", repoURL, r.configDir)
+		r.summary.AddLinef("would ensure host identity at %s", r.identityPath)
+		return nil
+	}
+	if err := r.git.Clone(ctx, repoURL, r.configDir, r.keyPath); err != nil {
+		return err
+	}
+	if err := identity.Ensure(r.identityPath); err != nil {
+		return err
+	}
+	r.summary.AddLinef("cloned %s into %s", repoURL, r.configDir)
+	r.summary.AddLinef("host identity at %s", r.identityPath)
+	return nil
+}
+
+// History lists filebucket entries without creating the bucket root.
+func (r *Runner) History() ([]bucket.Entry, error) {
+	return r.bucket.List()
+}
+
+// Restore writes a filebucket entry back to target when update mode is enabled.
+func (r *Runner) Restore(hash, target string) error {
+	if !r.update {
+		r.summary.AddLinef("would restore %s to %s", short(hash), target)
+		return nil
+	}
+	if err := r.bucket.Restore(hash, target); err != nil {
+		return err
+	}
+	r.summary.AddLinef("restored %s to %s", short(hash), target)
+	return nil
+}
+
+// GC prunes old filebucket entries when update mode is enabled.
+func (r *Runner) GC(maxAge time.Duration, keep int) (int, error) {
+	if !r.update {
+		r.summary.AddLinef("would prune filebucket (max-age=%s keep=%d)", maxAge, keep)
+		return 0, nil
+	}
+	removed, err := r.bucket.GC(maxAge, keep)
+	if err != nil {
+		return 0, err
+	}
+	r.summary.SetCounter("removed", int64(removed))
+	r.summary.AddLinef("pruned %d filebucket entr(ies)", removed)
+	return removed, nil
+}
+
+func (r *Runner) planDir(ctx context.Context, dir string) ([]resource.Resource, []engine.Change, error) {
+	rs, err := config.Load(dir, r.identityPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	changes, err := r.engine(nil).Plan(ctx, rs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return rs, changes, nil
+}
+
+func (r *Runner) apply(ctx context.Context, rs []resource.Resource, changes []engine.Change, assumeYes bool) ([]engine.Result, error) {
+	b, err := bucket.New(r.bucketRoot)
+	if err != nil {
+		return nil, err
+	}
+	return r.engine(b).Apply(ctx, rs, changes, runID(), assumeYes)
+}
+
+func (r *Runner) engine(b *bucket.Bucket) *engine.Engine {
+	return &engine.Engine{
+		Bucket: b,
+		Input:  r.in,
+		Err:    r.errOut,
+	}
+}
+
+func (r *Runner) reportPlan(changes []engine.Change) {
+	drift := 0
+	for _, change := range changes {
+		if change.Detail != "" {
+			r.summary.AddLinef("%-5s %s (%s)", change.State, change.ID, change.Detail)
+		} else {
+			r.summary.AddLinef("%-5s %s", change.State, change.ID)
+		}
+		if change.State == "drift" {
+			drift++
+		}
+	}
+	r.summary.SetCounter("drift", int64(drift))
+	r.summary.SetCounter("ok", int64(len(changes)-drift))
+	r.summary.SetField("resources", len(changes))
+}
+
+func countDrift(changes []engine.Change) int {
+	n := 0
+	for _, change := range changes {
+		if change.State == "drift" {
+			n++
+		}
+	}
+	return n
+}
+
+func runID() string {
+	return time.Now().UTC().Format("20060102T150405Z")
+}
+
+func short(hash string) string {
+	if len(hash) > 12 {
+		return hash[:12]
+	}
+	return hash
+}

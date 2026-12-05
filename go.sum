@@ -1,0 +1,12 @@
+github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
+github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
+github.com/dowhaus/appconf v0.1.0 h1:mIWmKxUm14l3MY2pDhwD3T3FwOXtGj8mnLFY/nMAm2w=
+github.com/dowhaus/appconf v0.1.0/go.mod h1:Q9SuWbrQCbeOJbr+sG2Qs4yuAh/k8ji0NcwjYBsh7QQ=
+github.com/dowhaus/apprun v0.2.0 h1:FAVnZNw7YMkQZ9KHkJPoJ7Bqa3F5g6iTKo6PJv3P9N8=
+github.com/dowhaus/apprun v0.2.0/go.mod h1:yL6ebb7+Kp9xo7AC6Z1uvrzUN84Y9A+BDY4cwgxnbvc=
+go.yaml.in/yaml/v4 v4.0.0 h1:/LG1pNO84Z4l603j/xMn69CcS5OYhMQ/f7l2LoQUGuw=
+go.yaml.in/yaml/v4 v4.0.0/go.mod h1:aZqd9kCMsGL7AuUv/m/PvWLdg5sjJsZ4oHDEnfPPfY0=
+gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
+gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
+gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
+gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=

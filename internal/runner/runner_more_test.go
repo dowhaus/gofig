@@ -1,0 +1,443 @@
+package runner_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dowhaus/gofig/internal/runner"
+)
+
+type fakeGit struct {
+	fetchErr    error
+	headErr     error
+	upstreamErr error
+	dirtyErr    error
+	diffErr     error
+	extractErr  error
+	resetErr    error
+	cleanErr    error
+	cloneErr    error
+	head        string
+	upstream    string
+	dirty       bool
+	diff        string
+	resetRef    string
+	cloned      bool
+}
+
+func (f *fakeGit) Fetch(context.Context, string, string) error { return f.fetchErr }
+func (f *fakeGit) Head(context.Context, string, string) (string, error) {
+	return f.head, f.headErr
+}
+func (f *fakeGit) Upstream(context.Context, string, string) (string, error) {
+	return f.upstream, f.upstreamErr
+}
+func (f *fakeGit) Dirty(context.Context, string, string) (bool, error) {
+	return f.dirty, f.dirtyErr
+}
+func (f *fakeGit) Diff(context.Context, string, string, string) (string, error) {
+	return f.diff, f.diffErr
+}
+func (f *fakeGit) Extract(context.Context, string, string, string, string) error {
+	return f.extractErr
+}
+func (f *fakeGit) ResetHard(_ context.Context, _, _, ref string) error {
+	f.resetRef = ref
+	return f.resetErr
+}
+func (f *fakeGit) Clean(context.Context, string, string) error { return f.cleanErr }
+func (f *fakeGit) Clone(context.Context, string, string, string) error {
+	f.cloned = true
+	return f.cloneErr
+}
+
+func syncRunner(t *testing.T, g runner.Git, opts ...runner.Option) *runner.Runner {
+	t.Helper()
+	opts = append([]runner.Option{runner.WithGit(g)}, opts...)
+	r, err := runner.New(t.TempDir(), filepath.Join(t.TempDir(), "bucket"), "", opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestSyncMissingConfigRepo(t *testing.T) {
+	r, err := runner.New(filepath.Join(t.TempDir(), "missing"), filepath.Join(t.TempDir(), "bucket"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected an unavailable config error")
+	}
+}
+
+func TestSyncFetchError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{fetchErr: errors.New("fetch")})
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected a fetch error")
+	}
+}
+
+func TestSyncHeadError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{headErr: errors.New("head")})
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected a head error")
+	}
+}
+
+func TestSyncUpstreamError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{upstreamErr: errors.New("upstream")})
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected an upstream error")
+	}
+}
+
+func TestSyncDirtyError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{dirtyErr: errors.New("dirty")})
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected a dirty error")
+	}
+}
+
+func TestSyncDiffError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "bbb", diffErr: errors.New("diff")})
+	if err := r.Sync(context.Background(), runner.SyncOptions{Diff: true}); err == nil {
+		t.Fatal("expected a diff error")
+	}
+}
+
+func TestSyncPlanTempDirError(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "bbb"})
+	if err := r.Sync(context.Background(), runner.SyncOptions{Plan: true}); err == nil {
+		t.Fatal("expected a temp dir error")
+	}
+}
+
+func TestSyncPlanExtractError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "bbb", extractErr: errors.New("extract")})
+	if err := r.Sync(context.Background(), runner.SyncOptions{Plan: true}); err == nil {
+		t.Fatal("expected an extract error")
+	}
+}
+
+func TestSyncPlanConfigError(t *testing.T) {
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "bbb"})
+	if err := r.Sync(context.Background(), runner.SyncOptions{Plan: true}); err == nil {
+		t.Fatal("expected a config load error for empty extracted dir")
+	}
+}
+
+func TestSyncDryRunReportsPendingUpdate(t *testing.T) {
+	s := newSummary()
+	r := syncRunner(t, &fakeGit{head: "aaaaaaaaaaaa", upstream: "bbbbbbbbbbbb", diff: "-old\n+new"},
+		runner.WithInput(strings.NewReader("")),
+		runner.WithErrorOutput(io.Discard),
+		runner.WithSummary(s))
+	if err := r.Sync(context.Background(), runner.SyncOptions{Diff: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config update available") || !s.has("-old") || !s.has("+new") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
+func TestSyncDryRunUpToDate(t *testing.T) {
+	s := newSummary()
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "aaa"},
+		runner.WithSummary(s))
+	if err := r.Sync(context.Background(), runner.SyncOptions{Diff: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config up to date") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
+func TestSyncDryRunWarnsAboutDirty(t *testing.T) {
+	s := newSummary()
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "aaa", dirty: true},
+		runner.WithSummary(s))
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.warnings) != 1 {
+		t.Fatalf("warnings = %v", s.warnings)
+	}
+}
+
+func TestSyncUpdateUpToDate(t *testing.T) {
+	s := newSummary()
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "aaa"},
+		runner.WithUpdate(true),
+		runner.WithSummary(s))
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config up to date") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
+func TestSyncUpdateResetsDirty(t *testing.T) {
+	g := &fakeGit{head: "aaa", upstream: "aaa", dirty: true}
+	s := newSummary()
+	r := syncRunner(t, g, runner.WithUpdate(true), runner.WithSummary(s))
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config reset to") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
+func TestSyncResetError(t *testing.T) {
+	g := &fakeGit{head: "aaa", upstream: "bbb", resetErr: errors.New("reset")}
+	r := syncRunner(t, g, runner.WithUpdate(true))
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected a reset error")
+	}
+}
+
+func TestSyncCleanError(t *testing.T) {
+	g := &fakeGit{head: "aaa", upstream: "bbb", cleanErr: errors.New("clean")}
+	r := syncRunner(t, g, runner.WithUpdate(true))
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected a clean error")
+	}
+}
+
+func TestSyncWithoutSummaryUsesNoop(t *testing.T) {
+	for _, g := range []*fakeGit{
+		{head: "aaa", upstream: "aaa"},
+		{head: "aaa", upstream: "bbb"},
+		{head: "aaa", upstream: "aaa", dirty: true},
+	} {
+		r := syncRunner(t, g)
+		if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestInitUsesGitDependency(t *testing.T) {
+	g := &fakeGit{}
+	r := syncRunner(t, g, runner.WithUpdate(true))
+	if err := r.Init(context.Background(), "git@example.com:config.git"); err != nil {
+		t.Fatal(err)
+	}
+	if !g.cloned {
+		t.Fatal("clone was not called")
+	}
+}
+
+func TestInitPropagatesCloneError(t *testing.T) {
+	g := &fakeGit{cloneErr: errors.New("clone")}
+	r := syncRunner(t, g, runner.WithUpdate(true))
+	if err := r.Init(context.Background(), "git@example.com:config.git"); err == nil {
+		t.Fatal("expected a clone error")
+	}
+}
+
+func TestNewIgnoresNilDependencies(t *testing.T) {
+	r, err := runner.New(t.TempDir(), t.TempDir(), "", nil, runner.WithGit(nil), runner.WithSummary(nil))
+	if err != nil || r == nil {
+		t.Fatalf("New = %v, %v", r, err)
+	}
+}
+
+func TestRunMissingConfigRepo(t *testing.T) {
+	r, err := runner.New(filepath.Join(t.TempDir(), "missing"), filepath.Join(t.TempDir(), "bucket"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err == nil {
+		t.Fatal("expected an unavailable config error")
+	}
+}
+
+func TestSyncFailsWithoutUpstream(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	commitSpec(t, repo, filepath.Join(t.TempDir(), "target"), "after\n")
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err == nil {
+		t.Fatal("expected an upstream error")
+	}
+}
+
+func TestRunReportsConfigLoadError(t *testing.T) {
+	upstream := t.TempDir()
+	runGit(t, upstream, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(upstream, "other.yaml"), []byte("version: 1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, upstream, "add", "other.yaml")
+	runGit(t, upstream, "commit", "-m", "other")
+	repo := clone(t, upstream)
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), true); err == nil {
+		t.Fatal("expected a config load error")
+	}
+}
+
+func TestRunReportsPlanError(t *testing.T) {
+	upstream := t.TempDir()
+	runGit(t, upstream, "init", "-b", "main")
+	spec := `version: 1
+identity:
+  host-1: host
+hosts:
+  host:
+    roles: [test]
+roles:
+  test:
+    - id: bad
+      file:
+        path: relative
+        content: "x"
+        mode: "0644"
+`
+	if err := os.WriteFile(filepath.Join(upstream, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, upstream, "add", "gofig.yaml")
+	runGit(t, upstream, "commit", "-m", "spec")
+	repo := clone(t, upstream)
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err == nil {
+		t.Fatal("expected a plan error")
+	}
+}
+
+func TestRunBucketError(t *testing.T) {
+	upstream, _ := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(repo, filepath.Join(file, "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), true); err == nil {
+		t.Fatal("expected a bucket error")
+	}
+}
+
+func TestRestoreMissingEntry(t *testing.T) {
+	dir := t.TempDir()
+	r, err := runner.New(dir, filepath.Join(dir, "bucket"), "",
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Restore("abcdef", filepath.Join(dir, "target")); err == nil {
+		t.Fatal("expected a missing entry error")
+	}
+}
+
+func TestGCBucketError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(t.TempDir(), filepath.Join(file, "bucket"), "",
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GC(0, 0); err == nil {
+		t.Fatal("expected a bucket error")
+	}
+}
+
+func TestInitWithUpdateReportsCloneError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "keep"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(dir, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), "unused"); err == nil {
+		t.Fatal("expected a clone error")
+	}
+}
+
+func TestInitReportsIdentityError(t *testing.T) {
+	upstream, _ := newUpstream(t, "after\n")
+	base := t.TempDir()
+	r, err := runner.New(filepath.Join(base, "config"), filepath.Join(base, "bucket"), "",
+		runner.WithIdentityPath("/dev/null/identity"),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err == nil {
+		t.Fatal("expected an identity error")
+	}
+}
+
+func TestRunReportsPlanCheckError(t *testing.T) {
+	repo := t.TempDir()
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	spec := "version: 1\nidentity:\n  host-1: host\nhosts:\n  host:\n    roles: [test]\nroles:\n  test:\n    - id: bad\n      file:\n        path: " + filepath.ToSlash(filepath.Join(blocker, "target")) + "\n        content: \"x\"\n        mode: \"0644\"\n"
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err == nil {
+		t.Fatal("expected a plan check error")
+	}
+}
+
+func TestSyncWhenOnlyDirty(t *testing.T) {
+	upstream, _ := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("not yaml"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+		runner.WithSummary(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config reset to") {
+		t.Fatalf("expected a reset line:\n%s", s.text())
+	}
+}

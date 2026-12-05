@@ -1,0 +1,120 @@
+# gofig
+
+Declarative, idempotent configuration management in a single Go binary. Desired
+state lives in a private git repository; each host authenticates with a
+read-only GitHub deploy key and converges on a timer.
+
+See [DESIGN.md](DESIGN.md) for architecture and scope.
+
+## Install on a new host
+
+```sh
+# Pinned release with checksum verification.
+GOFIG_VERSION=0.1.0
+curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION}/gofig_${GOFIG_VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION}/checksums.txt"
+sha256sum -c checksums.txt --ignore-missing
+sudo install -m0755 gofig /usr/local/bin/gofig
+
+# Bootstrap identity. Generate a key, add the .pub to the private repo's
+# Settings → Deploy keys (read-only), then clone the config.
+sudo install -d -m0700 /etc/gofig
+sudo ssh-keygen -t ed25519 -f /etc/gofig/deploy_key -N '' -C "gofig@$(hostname)"
+# paste /etc/gofig/deploy_key.pub into GitHub
+sudo gofig init -u -r git@github.com:dowhaus/gofig-config.git
+
+sudo gofig sync --diff --plan  # fetch, preview diff and upstream resource plan; leaves checkout untouched
+sudo gofig sync -u             # fetch and reset the managed checkout to upstream
+sudo gofig run                 # plan drift against local config; never writes or hits the network
+sudo gofig run -u              # converge against local config
+```
+
+Keep your current SSH session open the first time an sshd drop-in is enforced.
+Test a fresh login before closing it.
+
+## Commands
+
+Every command is read-only unless `-u` / `--update` is passed. This is the
+default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
+
+| Command | Meaning |
+|---|---|
+| `gofig init -u -r <repo-url>` | Clone the config repo and create `/etc/gofig/identity`. |
+| `gofig sync [--diff] [--plan]` | Fetch upstream, report pending updates and dirty state (`--diff` / `-d` prints unified diff, `--plan` / `-p` plans drift against the upstream commit). Leaves worktree untouched. |
+| `gofig sync -u` | Fetch, hard-reset the managed checkout to upstream, and remove untracked files. |
+| `gofig run` | Plan drift against the local config directory. Never writes or touches git/network. |
+| `gofig run -u [-y]` | Converge drift against the local config directory. |
+| `gofig history` | List filebucket entries. |
+| `gofig revert -u --hash <hash> --target <path>` | Restore a bucket entry to a target path. |
+| `gofig gc -u [--keep 20] [--age 720h]` | Prune old bucket entries. |
+| `gofig doctor` | Check config, identity, deploy key, `git`, `ssh`, `systemctl`, and `sshd -t`. |
+
+Global flags: `--config-dir`, `--bucket`, `--key`, `-y`. apprun also provides
+`--config` for an appconf config file, `--env`, `--update` / `-u`,
+`--log-level`, `--log-format`, `--verbose` / `-v`, `--quiet` / `-q`, and
+summary/output flags.
+
+`gofig sync` fetches the upstream commit and compares it with the local
+checkout. Without `-u` it leaves the worktree untouched and reports whether an
+update is available or the checkout is dirty; pass `--diff` / `-d` to print the
+unified diff and `--plan` / `-p` to extract the upstream commit to a temporary
+directory and plan resource drift against it. With `-u` it hard-resets the
+checkout to upstream and removes untracked files.
+
+`gofig run` reads only the local config directory and never invokes git or
+contacts the network, so hosts can still converge when GitHub is unreachable.
+Without `-u` it plans and prints drift; with `-u` it applies changes, asking for
+confirmation unless `-y` / `--yes` is passed.
+
+## Config format
+
+The private repo contains `gofig.yaml`, templates under `files/`, and
+optional encrypted secrets. See the `gofig-dowhaus` repo.
+
+```yaml
+version: 1
+identity:
+  <host-uuid>: media-01          # written to /etc/gofig/identity at init
+hosts:
+  media-01:
+    roles: [common, sshd, docker, plex]
+    vars:
+      fqdn: media.example.com
+      gpu: true
+      ssh_keys:
+        - "ssh-ed25519 AAAA... jabba@laptop"
+roles:
+  sshd:
+    - id: sshd-dropin
+      file:
+        path: /etc/ssh/sshd_config.d/00-gofig.conf
+        source: files/sshd/00-gofig.conf.tmpl
+        mode: "0644"
+        owner: root
+        group: root
+        reload: "sshd -t && systemctl reload ssh"
+```
+
+`when:` accepts `role:name`, `var:key`, and their `!` negations. Templates can
+use `{{.Host}}`, `{{.Roles}}`, and `{{.Vars.key}}`.
+
+## Filebucket
+
+Every file gofig changes is first copied to a content-addressed bucket at
+`/var/lib/gofig/bucket` (0700, root-only). Metadata includes path, mode, uid,
+gid, timestamp, and run ID. Use `gofig history` and `gofig revert` to undo a bad
+change without touching git.
+
+## Development
+
+```sh
+go test -race -cover ./...
+go vet ./...
+task build
+```
+
+Releases are built by GitHub Actions with goreleaser on `v*` tags.
+
+## License
+
+BSD 2-Clause. See [LICENSE](LICENSE).

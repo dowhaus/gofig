@@ -1,0 +1,350 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dowhaus/gofig/internal/config"
+	"github.com/dowhaus/gofig/internal/resource"
+)
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeIdentity(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "identity")
+	writeFile(t, path, body)
+	return path
+}
+
+func loadSpec(t *testing.T, spec string) ([]resource.Resource, error) {
+	t.Helper()
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "gofig.yaml"), spec)
+	return config.Load(repo, writeIdentity(t, "host-1\n"))
+}
+
+func TestTruthy(t *testing.T) {
+	cases := []struct {
+		in   any
+		want bool
+	}{
+		{nil, false},
+		{true, true},
+		{false, false},
+		{"", false},
+		{"false", false},
+		{"0", false},
+		{"no", false},
+		{"yes", true},
+		{0, false},
+		{2, true},
+		{0.0, false},
+		{1.5, true},
+		{[]string{}, true},
+	}
+	for _, c := range cases {
+		if got := config.Truthy(c.in); got != c.want {
+			t.Errorf("Truthy(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	if _, err := config.Load(t.TempDir(), writeIdentity(t, "x")); err == nil {
+		t.Fatal("expected a missing gofig.yaml error")
+	}
+}
+
+func TestLoadBadYAML(t *testing.T) {
+	if _, err := loadSpec(t, "version: [\n"); err == nil {
+		t.Fatal("expected a parse error")
+	}
+}
+
+func TestLoadUnknownIdentity(t *testing.T) {
+	_, err := loadSpec(t, "version: 1\nidentity: {}\nhosts: {}\n")
+	if err == nil || !strings.Contains(err.Error(), "no profile") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadMappedHostMissing(t *testing.T) {
+	spec := `version: 1
+identity:
+  host-1: ghost
+hosts:
+  media:
+    roles: []
+`
+	_, err := loadSpec(t, spec)
+	if err == nil || !strings.Contains(err.Error(), "ghost") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadUndefinedRole(t *testing.T) {
+	spec := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [missing]
+roles: {}
+`
+	_, err := loadSpec(t, spec)
+	if err == nil || !strings.Contains(err.Error(), "not defined") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadInvalidWhen(t *testing.T) {
+	spec := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+roles:
+  common:
+    - id: x
+      when: "gpu:true"
+      exec:
+        command: "true"
+        onlyif: "true"
+`
+	_, err := loadSpec(t, spec)
+	if err == nil || !strings.Contains(err.Error(), "invalid when") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadResourceCountErrors(t *testing.T) {
+	empty := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+roles:
+  common:
+    - id: nothing
+`
+	if _, err := loadSpec(t, empty); err == nil || !strings.Contains(err.Error(), "exactly one") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	both := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+roles:
+  common:
+    - id: both
+      file:
+        path: /tmp/x
+        content: x
+      exec:
+        command: "true"
+        onlyif: "true"
+`
+	if _, err := loadSpec(t, both); err == nil || !strings.Contains(err.Error(), "exactly one") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadSourceErrors(t *testing.T) {
+	base := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+roles:
+  common:
+    - id: f
+      file:
+        path: /tmp/x
+        source: %s
+`
+	for _, source := range []string{"../escape", "missing.tmpl"} {
+		if _, err := loadSpec(t, strings.Replace(base, "%s", source, 1)); err == nil {
+			t.Fatalf("source %q: expected an error", source)
+		}
+	}
+}
+
+func TestLoadTemplateErrors(t *testing.T) {
+	cases := map[string]string{
+		"bad":        "{{",
+		"missingkey": "{{.Vars.missing}}",
+	}
+	for name, tmpl := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, filepath.Join(repo, "files/x.tmpl"), tmpl)
+			spec := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+roles:
+  common:
+    - id: f
+      file:
+        path: /tmp/x
+        source: files/x.tmpl
+`
+			writeFile(t, filepath.Join(repo, "gofig.yaml"), spec)
+			_, err := config.Load(repo, writeIdentity(t, "host-1\n"))
+			if err == nil {
+				t.Fatal("expected a template error")
+			}
+		})
+	}
+}
+
+func TestLoadServiceAndInlineFile(t *testing.T) {
+	spec := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+roles:
+  common:
+    - id: conf
+      file:
+        path: /tmp/gofig-inline
+        content: hello
+        mode: "0600"
+    - id: sshd
+      service:
+        name: sshd
+`
+	rs, err := loadSpec(t, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 2 {
+		t.Fatalf("got %d resources", len(rs))
+	}
+	f, ok := rs[0].(*resource.File)
+	if !ok || string(f.Body()) != "hello" {
+		t.Fatalf("file = %#v", rs[0])
+	}
+	s, ok := rs[1].(*resource.Service)
+	if !ok || s.Name != "sshd" || s.ID() != "sshd" {
+		t.Fatalf("service = %#v", rs[1])
+	}
+}
+
+func TestLoadWhenNegations(t *testing.T) {
+	spec := `version: 1
+identity:
+  host-1: media
+hosts:
+  media:
+    roles: [common]
+    vars:
+      gpu: false
+roles:
+  common:
+    - id: include-not-role
+      when: "!role:plex"
+      file:
+        path: /tmp/a
+        content: a
+    - id: exclude-role
+      when: "!role:common"
+      file:
+        path: /tmp/b
+        content: b
+    - id: include-not-var
+      when: "!var:gpu"
+      file:
+        path: /tmp/c
+        content: c
+    - id: exclude-var
+      when: "var:gpu"
+      file:
+        path: /tmp/d
+        content: d
+    - id: include-no-when
+      file:
+        path: /tmp/e
+        content: e
+`
+	rs, err := loadSpec(t, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range rs {
+		ids = append(ids, r.ID())
+	}
+	want := []string{"include-not-role", "include-not-var", "include-no-when"}
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Fatalf("ids = %v, want %v", ids, want)
+	}
+}
+
+func TestLoadHostnameFallback(t *testing.T) {
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Skip(err)
+	}
+	repo := t.TempDir()
+	spec := `version: 1
+identity:
+  ` + hostname + `: media
+hosts:
+  media:
+    roles: []
+`
+	writeFile(t, filepath.Join(repo, "gofig.yaml"), spec)
+	rs, err := config.Load(repo, filepath.Join(t.TempDir(), "absent-identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 0 {
+		t.Fatalf("got %d resources", len(rs))
+	}
+}
+
+func TestLoadIdentityReadError(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "gofig.yaml"), "version: 1\n")
+	if _, err := config.Load(repo, repo); err == nil {
+		t.Fatal("expected an identity read error")
+	}
+}
+
+func TestLoadHostMatchesIdentityDirectly(t *testing.T) {
+	spec := `version: 1
+identity: {}
+hosts:
+  host-1:
+    roles: []
+`
+	rs, err := loadSpec(t, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 0 {
+		t.Fatalf("got %d resources", len(rs))
+	}
+}

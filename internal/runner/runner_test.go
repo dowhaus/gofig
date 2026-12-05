@@ -1,0 +1,472 @@
+package runner_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dowhaus/gofig/internal/bucket"
+	"github.com/dowhaus/gofig/internal/runner"
+)
+
+type summary struct {
+	lines    []string
+	warnings []string
+	counters map[string]int64
+	fields   map[string]any
+}
+
+func newSummary() *summary {
+	return &summary{counters: map[string]int64{}, fields: map[string]any{}}
+}
+
+func (s *summary) AddLine(line string)             { s.lines = append(s.lines, line) }
+func (s *summary) AddLinef(f string, args ...any)  { s.AddLine(fmt.Sprintf(f, args...)) }
+func (s *summary) AddWarning(line string)          { s.warnings = append(s.warnings, line) }
+func (s *summary) SetCounter(name string, v int64) { s.counters[name] = v }
+func (s *summary) SetField(name string, v any)     { s.fields[name] = v }
+
+func (s *summary) text() string { return strings.Join(s.lines, "\n") }
+
+func (s *summary) has(sub string) bool {
+	return strings.Contains(s.text(), sub)
+}
+
+func TestRunDryRunDoesNotWrite(t *testing.T) {
+	upstream, target := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	identity := writeIdentity(t)
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(identity),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("drift config") || !s.has("dry run: 1 resource(s) would change") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("dry run wrote the target")
+	}
+}
+
+func TestRunUpdateWritesAndBuckets(t *testing.T) {
+	upstream, target := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	if err := os.WriteFile(target, []byte("before\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bucketRoot := filepath.Join(t.TempDir(), "bucket")
+	s := newSummary()
+	r, err := runner.New(repo, bucketRoot, "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "after\n" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+	if s.counters["changed"] != 1 {
+		t.Fatalf("changed = %d", s.counters["changed"])
+	}
+	entries, err := r.History()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("history = %+v, %v", entries, err)
+	}
+	if entries[0].Path != target {
+		t.Fatalf("bucket saved %q, want %q", entries[0].Path, target)
+	}
+}
+
+func TestSyncUpdateResetsDirtyCheckout(t *testing.T) {
+	upstream, target := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("not yaml"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(repo, "stray")
+	if err := os.WriteFile(stray, []byte("junk"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config reset to") {
+		t.Fatalf("expected a reset line:\n%s", s.text())
+	}
+	if _, err := os.Stat(stray); !os.IsNotExist(err) {
+		t.Fatal("untracked file survived the reset")
+	}
+	if err := r.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("target was not written: %v", err)
+	}
+}
+
+func TestSyncDryRunReportsPendingConfigUpdateDiffAndPlan(t *testing.T) {
+	upstream, target := newUpstream(t, "one\n")
+	repo := clone(t, upstream)
+	if err := os.WriteFile(target, []byte("one\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	commitSpec(t, upstream, target, "two\n")
+
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{Diff: true, Plan: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("config update available") || !s.has("-        content: \"one\\n\"") || !s.has("+        content: \"two\\n\"") {
+		t.Fatalf("missing update notice or diff:\n%s", s.text())
+	}
+	if !s.has("drift config") || !s.has("upstream plan (") || !s.has("1 resource(s) would change") {
+		t.Fatalf("missing upstream plan:\n%s", s.text())
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "one\n" {
+		t.Fatalf("dry run modified target = %q, %v", got, err)
+	}
+
+	r, err = runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(target)
+	if err != nil || string(got) != "two\n" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+}
+
+func TestRunUpdateWithNoDriftOffline(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target")
+	spec := fmt.Sprintf(`version: 1
+identity:
+  host-1: host
+hosts:
+  host:
+    roles: [test]
+roles:
+  test:
+    - id: config
+      file:
+        path: %s
+        content: "same\n"
+        mode: "0644"
+`, target)
+	if err := os.WriteFile(filepath.Join(dir, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("same\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := newSummary()
+	r, err := runner.New(dir, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("no changes needed") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
+func TestRunWithoutSummary(t *testing.T) {
+	upstream, target := newUpstream(t, "same\n")
+	repo := clone(t, upstream)
+	if err := os.WriteFile(target, []byte("same\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncDryRunWarnsAboutDirtyCheckout(t *testing.T) {
+	upstream, _ := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	spec := filepath.Join(repo, "gofig.yaml")
+	raw, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, append(raw, []byte("# dirty\n")...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(context.Background(), runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.warnings) != 1 || !strings.Contains(s.warnings[0], "local modifications") {
+		t.Fatalf("warnings = %v", s.warnings)
+	}
+}
+
+func TestDryRunMaintenanceAndInit(t *testing.T) {
+	upstream, target := newUpstream(t, "after\n")
+	repo := clone(t, upstream)
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := r.Init(ctx, "git@example.com:config.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, ""); err == nil {
+		t.Fatal("expected an empty repo URL error")
+	}
+	if err := r.Restore("abcdef", target); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := r.GC(time.Hour, 1); err != nil || removed != 0 {
+		t.Fatalf("gc = %d, %v", removed, err)
+	}
+	if !s.has("would clone") || !s.has("would restore") || !s.has("would prune") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("dry-run maintenance wrote the target")
+	}
+}
+
+func TestInitWithUpdateClonesAndCreatesIdentity(t *testing.T) {
+	upstream, _ := newUpstream(t, "after\n")
+	base := t.TempDir()
+	repo := filepath.Join(base, "config")
+	identity := filepath.Join(base, "identity")
+	r, err := runner.New(repo, filepath.Join(base, "bucket"), "",
+		runner.WithIdentityPath(identity),
+		runner.WithUpdate(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "gofig.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(identity); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRestoreAndGCWithUpdate(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("before\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bucketRoot := filepath.Join(dir, "bucket")
+	b, err := bucket.New(bucketRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Save(target, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := b.List()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %+v, %v", entries, err)
+	}
+	if err := os.WriteFile(target, []byte("after\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newSummary()
+	r, err := runner.New(filepath.Join(dir, "config"), bucketRoot, "",
+		runner.WithUpdate(true),
+		runner.WithSummary(s),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Restore(entries[0].Hash, target); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "before\n" {
+		t.Fatalf("restore = %q, %v", got, err)
+	}
+	removed, err := r.GC(time.Nanosecond, 0)
+	if err != nil || removed != 1 {
+		t.Fatalf("gc = %d, %v", removed, err)
+	}
+	if s.counters["removed"] != 1 || !s.has("pruned 1") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
+func TestNewValidatesRequiredPaths(t *testing.T) {
+	if _, err := runner.New("", "/bucket", ""); err == nil {
+		t.Fatal("expected config dir error")
+	}
+	if _, err := runner.New("/config", "", ""); err == nil {
+		t.Fatal("expected bucket root error")
+	}
+}
+
+func TestNewIgnoresNilOption(t *testing.T) {
+	r, err := runner.New("/config", "/bucket", "", nil)
+	if err != nil || r == nil {
+		t.Fatalf("New = %v, %v", r, err)
+	}
+}
+
+func TestHistoryListsEntries(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("body"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bucketRoot := filepath.Join(dir, "bucket")
+	b, err := bucket.New(bucketRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Save(target, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(filepath.Join(dir, "config"), bucketRoot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := r.History()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %+v, %v", entries, err)
+	}
+}
+
+func newUpstream(t *testing.T, content string) (upstream, target string) {
+	t.Helper()
+	upstream = t.TempDir()
+	target = filepath.Join(t.TempDir(), "target")
+	runGit(t, upstream, "init", "-b", "main")
+	commitSpec(t, upstream, target, content)
+	return upstream, target
+}
+
+func commitSpec(t *testing.T, repo, target, content string) {
+	t.Helper()
+	spec := fmt.Sprintf(`version: 1
+identity:
+  host-1: host
+hosts:
+  host:
+    roles: [test]
+roles:
+  test:
+    - id: config
+      file:
+        path: %s
+        content: %q
+        mode: "0644"
+`, target, content)
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "gofig.yaml")
+	runGit(t, repo, "commit", "-m", "spec")
+}
+
+func clone(t *testing.T, upstream string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "config")
+	runGit(t, "", "clone", upstream, dir)
+	return dir
+}
+
+func writeIdentity(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(path, []byte("host-1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=gofig",
+		"GIT_AUTHOR_EMAIL=gofig@example.com",
+		"GIT_COMMITTER_NAME=gofig",
+		"GIT_COMMITTER_EMAIL=gofig@example.com",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+}
