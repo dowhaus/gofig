@@ -289,7 +289,7 @@ func TestDryRunMaintenanceAndInit(t *testing.T) {
 	if removed, err := r.GC(time.Hour, 1); err != nil || removed != 0 {
 		t.Fatalf("gc = %d, %v", removed, err)
 	}
-	if !s.has("would clone") || !s.has("would restore") || !s.has("would prune") {
+	if !s.has("would initialize") || !s.has("would restore") || !s.has("would prune") {
 		t.Fatalf("unexpected summary:\n%s", s.text())
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -297,14 +297,16 @@ func TestDryRunMaintenanceAndInit(t *testing.T) {
 	}
 }
 
-func TestInitWithUpdateClonesAndCreatesIdentity(t *testing.T) {
+func TestInitWithUpdateInitializesRemoteAndCreatesIdentity(t *testing.T) {
 	upstream, _ := newUpstream(t, "after\n")
 	base := t.TempDir()
 	repo := filepath.Join(base, "config")
 	identity := filepath.Join(base, "identity")
+	s := newSummary()
 	r, err := runner.New(repo, filepath.Join(base, "bucket"), "",
 		runner.WithIdentityPath(identity),
 		runner.WithUpdate(true),
+		runner.WithSummary(s),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -312,11 +314,17 @@ func TestInitWithUpdateClonesAndCreatesIdentity(t *testing.T) {
 	if err := r.Init(context.Background(), upstream); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, "gofig.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "gofig.yaml")); !os.IsNotExist(err) {
+		t.Fatal("init should not clone/checkout before sync")
 	}
 	if _, err := os.Stat(identity); err != nil {
 		t.Fatal(err)
+	}
+	if !s.has("then run: gofig sync -u") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
 	}
 }
 

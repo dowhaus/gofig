@@ -47,7 +47,6 @@ type Git interface {
 	Extract(ctx context.Context, dir, key, ref, dest string) error
 	ResetHard(ctx context.Context, dir, key, ref string) error
 	Clean(ctx context.Context, dir, key string) error
-	Clone(ctx context.Context, url, dir, key string) error
 	InitRemote(ctx context.Context, url, dir string) error
 	RemoteDefault(ctx context.Context, dir, key string) (string, string, error)
 	CheckoutTrack(ctx context.Context, dir, key, branch string) error
@@ -79,9 +78,6 @@ func (gitRepo) ResetHard(ctx context.Context, dir, key, ref string) error {
 }
 func (gitRepo) Clean(ctx context.Context, dir, key string) error {
 	return git.Clean(ctx, dir, key)
-}
-func (gitRepo) Clone(ctx context.Context, url, dir, key string) error {
-	return git.Clone(ctx, url, dir, key)
 }
 func (gitRepo) InitRemote(ctx context.Context, url, dir string) error {
 	return git.InitRemote(ctx, url, dir)
@@ -336,11 +332,11 @@ func (r *Runner) planRef(ctx context.Context, ref string) error {
 	return nil
 }
 
-// Init prepares the host for gofig when update mode is enabled. When keyPath
-// is set, Init is offline and idempotent: it initializes (or updates) the git
-// remote, ensures the host identity, generates the deploy keypair if missing
-// (or reuses the existing one), and prints the public key and next steps before
-// running `gofig sync -u`. When keyPath is empty, Init clones repoURL directly.
+// Init prepares the host for gofig when update mode is enabled. Init never
+// clones or contacts the network: it initializes (or updates) the git remote,
+// ensures the host identity, generates the deploy keypair if missing (or
+// reuses the existing one when keyPath is set), and prints next steps so
+// `gofig sync -u` performs the initial fetch and checkout.
 func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	if repoURL == "" {
 		return errors.New("repo URL is required")
@@ -362,17 +358,13 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 			} else {
 				r.summary.AddLinef("would reuse deploy key at %s", r.keyPath)
 			}
-			r.summary.AddLinef("would initialize %s with remote %s", r.configDir, repoURL)
-		} else {
-			r.summary.AddLinef("would clone %s into %s", repoURL, r.configDir)
 		}
+		r.summary.AddLinef("would initialize %s with remote %s", r.configDir, repoURL)
 		r.summary.AddLinef("would ensure host identity at %s", r.identityPath)
 		return nil
 	}
-	if r.keyPath != "" {
-		if err := r.git.InitRemote(ctx, repoURL, r.configDir); err != nil {
-			return fmt.Errorf("initialize config repo (is git installed?): %w", err)
-		}
+	if err := r.git.InitRemote(ctx, repoURL, r.configDir); err != nil {
+		return fmt.Errorf("initialize config repo (is git installed?): %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(r.identityPath), 0700); err != nil {
 		return err
@@ -410,11 +402,9 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 		r.summary.AddLine("then run: gofig sync -u")
 		return nil
 	}
-	if err := r.git.Clone(ctx, repoURL, r.configDir, r.keyPath); err != nil {
-		return err
-	}
-	r.summary.AddLinef("cloned %s into %s", repoURL, r.configDir)
+	r.summary.AddLinef("initialized config repo at %s -> %s", r.configDir, repoURL)
 	r.summary.AddLinef("host identity: %s (%s)", hostID, r.identityPath)
+	r.summary.AddLine("then run: gofig sync -u")
 	return nil
 }
 

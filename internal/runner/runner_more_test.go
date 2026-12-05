@@ -21,7 +21,6 @@ type fakeGit struct {
 	extractErr       error
 	resetErr         error
 	cleanErr         error
-	cloneErr         error
 	initRemoteErr    error
 	remoteDefaultErr error
 	checkoutTrackErr error
@@ -34,7 +33,7 @@ type fakeGit struct {
 	dirty            bool
 	diff             string
 	resetRef         string
-	cloned           bool
+	initialized      bool
 }
 
 func (f *fakeGit) Fetch(context.Context, string, string) error { return f.fetchErr }
@@ -58,11 +57,10 @@ func (f *fakeGit) ResetHard(_ context.Context, _, _, ref string) error {
 	return f.resetErr
 }
 func (f *fakeGit) Clean(context.Context, string, string) error { return f.cleanErr }
-func (f *fakeGit) Clone(context.Context, string, string, string) error {
-	f.cloned = true
-	return f.cloneErr
+func (f *fakeGit) InitRemote(context.Context, string, string) error {
+	f.initialized = true
+	return f.initRemoteErr
 }
-func (f *fakeGit) InitRemote(context.Context, string, string) error { return f.initRemoteErr }
 func (f *fakeGit) RemoteDefault(context.Context, string, string) (string, string, error) {
 	if f.remoteDefaultErr != nil {
 		return "", "", f.remoteDefaultErr
@@ -273,16 +271,16 @@ func TestInitUsesGitDependency(t *testing.T) {
 	if err := r.Init(context.Background(), "git@example.com:config.git"); err != nil {
 		t.Fatal(err)
 	}
-	if !g.cloned {
-		t.Fatal("clone was not called")
+	if !g.initialized {
+		t.Fatal("init remote was not called")
 	}
 }
 
-func TestInitPropagatesCloneError(t *testing.T) {
-	g := &fakeGit{cloneErr: errors.New("clone")}
+func TestInitPropagatesInitRemoteError(t *testing.T) {
+	g := &fakeGit{initRemoteErr: errors.New("init")}
 	r := syncRunner(t, g, runner.WithUpdate(true))
 	if err := r.Init(context.Background(), "git@example.com:config.git"); err == nil {
-		t.Fatal("expected a clone error")
+		t.Fatal("expected an init error")
 	}
 }
 
@@ -413,7 +411,7 @@ func TestGCBucketError(t *testing.T) {
 	}
 }
 
-func TestInitWithUpdateReportsCloneError(t *testing.T) {
+func TestInitWithUpdateReportsNonEmptyDirError(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "keep"), nil, 0644); err != nil {
 		t.Fatal(err)
@@ -424,7 +422,7 @@ func TestInitWithUpdateReportsCloneError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.Init(context.Background(), "unused"); err == nil {
-		t.Fatal("expected a clone error")
+		t.Fatal("expected a non-empty directory error")
 	}
 }
 

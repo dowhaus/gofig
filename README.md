@@ -41,7 +41,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 
 | Command | Meaning |
 |---|---|
-| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize or clone the config repo. |
+| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize the config repo remote (offline; `gofig sync -u` pulls). |
 | `gofig sync [--diff] [--plan]` | Fetch upstream, report pending updates and dirty state (`--diff` / `-d` prints unified diff, `--plan` / `-p` plans drift against the upstream commit). Leaves worktree untouched. |
 | `gofig sync -u` | Fetch, hard-reset the managed checkout to upstream, and remove untracked files. |
 | `gofig run` | Plan drift against the local config directory. Never writes or touches git/network. |
