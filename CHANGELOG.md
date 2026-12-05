@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/dowhaus/gofig/compare/v0.1.1...v0.2.0) (2026-12-05)
+
+
+### Features
+
+* add self-update command and best-effort update notice on sync ([#11](https://github.com/dowhaus/gofig/issues/11)) ([a36814d](https://github.com/dowhaus/gofig/commit/a36814d5607a15fdc795940b296a6dc1d14c79f3))
+
+
+### Bug Fixes
+
+* isolate SSH known_hosts in gofig dir and make init idempotent ([#9](https://github.com/dowhaus/gofig/issues/9)) ([706e65f](https://github.com/dowhaus/gofig/commit/706e65f6fd6455f4e52696f38259b2578178228e))
+
 ## [0.1.1](https://github.com/dowhaus/gofig/compare/v0.1.0...v0.1.1) (2026-12-05)
 
 
