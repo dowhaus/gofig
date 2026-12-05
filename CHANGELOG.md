@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/dowhaus/gofig/compare/v0.3.0...v0.4.0) (2026-12-05)
+
+
+### Features
+
+* **run:** show target path and unified file diffs on drift ([#14](https://github.com/dowhaus/gofig/issues/14)) ([b95ccde](https://github.com/dowhaus/gofig/commit/b95ccde23fa2f40cc1053aa72a3281ae3c7819a1))
+
 ## [0.3.0](https://github.com/dowhaus/gofig/compare/v0.2.0...v0.3.0) (2026-12-05)
 
 
