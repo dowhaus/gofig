@@ -9,11 +9,12 @@ See [DESIGN.md](DESIGN.md) for architecture and scope.
 ## Install on a new host
 
 ```sh
-# Pinned release with checksum verification.
-GOFIG_VERSION=0.1.1
-curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION}/gofig_${GOFIG_VERSION}_linux_amd64.tar.gz"
-curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION}/checksums.txt"
+# Latest release with checksum verification (for a pinned release, replace
+# `releases/latest/download` with `releases/download/vX.Y.Z`).
+curl -fsSLO https://github.com/dowhaus/gofig/releases/latest/download/gofig_linux_amd64.tar.gz
+curl -fsSLO https://github.com/dowhaus/gofig/releases/latest/download/checksums.txt
 sha256sum -c checksums.txt --ignore-missing
+tar -xzf gofig_linux_amd64.tar.gz gofig
 sudo install -m0755 gofig /usr/local/bin/gofig
 
 # Bootstrap the host. Creates /etc/gofig (0700), generates /etc/gofig/deploy_key,
