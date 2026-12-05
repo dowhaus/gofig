@@ -1,0 +1,9 @@
+# Managed by gofig for {{.Host}} ({{.Vars.fqdn}}). Do not edit by hand.
+# The 00- prefix ensures these settings win over cloud-init's 50-cloud-init.conf.
+Port 22
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+X11Forwarding no
+ClientAliveInterval 60
+AuthorizedKeysFile /etc/ssh/gofig/authorized_keys.%u

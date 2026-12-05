@@ -16,15 +16,15 @@ curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION
 sha256sum -c checksums.txt --ignore-missing
 sudo install -m0755 gofig /usr/local/bin/gofig
 
-# Bootstrap identity. Generate a key, add the .pub to the private repo's
-# Settings → Deploy keys (read-only), then clone the config.
-sudo install -d -m0700 /etc/gofig
-sudo ssh-keygen -t ed25519 -f /etc/gofig/deploy_key -N '' -C "gofig@$(hostname)"
-# paste /etc/gofig/deploy_key.pub into GitHub
-sudo gofig init -u -r git@github.com:dowhaus/gofig-config.git
+# Bootstrap the host. Creates /etc/gofig (0700), generates /etc/gofig/deploy_key,
+# creates /etc/gofig/identity, configures the config repo remote, and prints the
+# public key and GitHub deploy keys URL.
+sudo gofig init -u -r git@github.com:<org>/<config-repo>.git
+# Paste the printed public key into the repo's Settings → Deploy keys (read-only),
+# and add the printed host UUID under identity: in gofig.yaml.
 
 sudo gofig sync --diff --plan  # fetch, preview diff and upstream resource plan; leaves checkout untouched
-sudo gofig sync -u             # fetch and reset the managed checkout to upstream
+sudo gofig sync -u             # fetch and pull/reset the managed checkout to upstream
 sudo gofig run                 # plan drift against local config; never writes or hits the network
 sudo gofig run -u              # converge against local config
 ```
@@ -39,7 +39,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 
 | Command | Meaning |
 |---|---|
-| `gofig init -u -r <repo-url>` | Clone the config repo and create `/etc/gofig/identity`. |
+| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize or clone the config repo. |
 | `gofig sync [--diff] [--plan]` | Fetch upstream, report pending updates and dirty state (`--diff` / `-d` prints unified diff, `--plan` / `-p` plans drift against the upstream commit). Leaves worktree untouched. |
 | `gofig sync -u` | Fetch, hard-reset the managed checkout to upstream, and remove untracked files. |
 | `gofig run` | Plan drift against the local config directory. Never writes or touches git/network. |
@@ -69,7 +69,8 @@ confirmation unless `-y` / `--yes` is passed.
 ## Config format
 
 The private repo contains `gofig.yaml`, templates under `files/`, and
-optional encrypted secrets. See the `gofig-dowhaus` repo.
+optional systemd units under `host/`. See [examples/config-repo/](examples/config-repo/)
+for a complete example repository layout.
 
 ```yaml
 version: 1

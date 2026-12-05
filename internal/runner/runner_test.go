@@ -320,6 +320,89 @@ func TestInitWithUpdateClonesAndCreatesIdentity(t *testing.T) {
 	}
 }
 
+func TestInitGeneratesKeyAndBootstrapsSyncAndRun(t *testing.T) {
+	upstream, target := newUpstream(t, "hello\n")
+	base := t.TempDir()
+	gofigDir := filepath.Join(base, "etc", "gofig")
+	repo := filepath.Join(gofigDir, "config")
+	keyPath := filepath.Join(gofigDir, "deploy_key")
+	bucketRoot := filepath.Join(base, "bucket")
+	ctx := context.Background()
+
+	// Dry-run init reports that it would generate the deploy key and init the remote.
+	drySum := newSummary()
+	r, err := runner.New(repo, bucketRoot, keyPath, runner.WithSummary(drySum))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err != nil {
+		t.Fatal(err)
+	}
+	if !drySum.has("would generate deploy key") || !drySum.has("would initialize") {
+		t.Fatalf("unexpected dry-run summary:\n%s", drySum.text())
+	}
+
+	// Update init creates /etc/gofig (0700), generates deploy_key + .pub, creates identity, and configures origin.
+	initSum := newSummary()
+	r, err = runner.New(repo, bucketRoot, keyPath,
+		runner.WithUpdate(true),
+		runner.WithSummary(initSum),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, upstream); err != nil {
+		t.Fatal(err)
+	}
+	if !initSum.has("created deploy key") || !initSum.has("ssh-ed25519 ") || !initSum.has("then run: gofig sync -u") {
+		t.Fatalf("unexpected init summary:\n%s", initSum.text())
+	}
+	if _, err := os.Stat(keyPath); err != nil {
+		t.Fatalf("deploy key not created: %v", err)
+	}
+
+	// Write a matching identity for upstream's gofig.yaml and verify sync --plan and sync -u work on the unborn repo.
+	idPath := filepath.Join(gofigDir, "identity")
+	if err := os.WriteFile(idPath, []byte("host-1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	planSum := newSummary()
+	r, err = runner.New(repo, bucketRoot, "", runner.WithIdentityPath(idPath), runner.WithSummary(planSum))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(ctx, runner.SyncOptions{Plan: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !planSum.has("drift config") || !planSum.has("(uninitialized)") {
+		t.Fatalf("unexpected unborn plan summary:\n%s", planSum.text())
+	}
+
+	syncSum := newSummary()
+	r, err = runner.New(repo, bucketRoot, "",
+		runner.WithIdentityPath(idPath),
+		runner.WithUpdate(true),
+		runner.WithSummary(syncSum),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(ctx, runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !syncSum.has("config initialized at") {
+		t.Fatalf("unexpected sync summary:\n%s", syncSum.text())
+	}
+	if err := r.Run(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "hello\n" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+}
+
 func TestRestoreAndGCWithUpdate(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")

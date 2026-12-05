@@ -1,0 +1,67 @@
+version: 1
+
+# Map each host's /etc/gofig/identity UUID (printed by `gofig init`) to a
+# profile under hosts:. Until added, the host's hostname is used as fallback.
+identity:
+  # 4f1c2b90-1234-4abc-9def-0123456789ab: app-01
+
+hosts:
+  app-01:
+    roles: [common, sshd, docker]
+    vars:
+      fqdn: app-01.example.com
+      ssh_user: admin
+      enable_gpu: false
+      ssh_keys:
+        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourPublicKey admin@workstation"
+
+  backup-01:
+    roles: [common]
+    vars:
+      fqdn: backup-01.example.com
+      ssh_user: admin
+      ssh_keys:
+        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourPublicKey admin@workstation"
+
+roles:
+  common:
+    - id: motd
+      file:
+        path: /etc/motd
+        mode: "0644"
+        content: |
+          Managed by gofig. Do not edit by hand.
+
+  sshd:
+    - id: sshd-dropin
+      file:
+        path: /etc/ssh/sshd_config.d/00-gofig.conf
+        source: files/sshd/00-gofig.conf.tmpl
+        mode: "0644"
+        owner: root
+        group: root
+        reload: "sshd -t && systemctl reload ssh"
+    - id: authorized-keys
+      file:
+        path: /etc/ssh/gofig/authorized_keys.admin
+        source: files/ssh/authorized_keys.tmpl
+        mode: "0600"
+        owner: root
+        group: root
+    - id: sshd-service
+      service:
+        name: ssh
+
+  docker:
+    - id: install-docker
+      exec:
+        command: "apt-get update && apt-get install -y docker.io"
+        onlyif: "! command -v docker"
+    - id: docker-service
+      service:
+        name: docker
+    - id: gpu-marker
+      when: var:enable_gpu
+      exec:
+        command: "install -d -m0700 /etc/gofig && touch /etc/gofig/gpu-enabled"
+        creates: /etc/gofig/gpu-enabled

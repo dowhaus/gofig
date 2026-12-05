@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconcile gofig state every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target
