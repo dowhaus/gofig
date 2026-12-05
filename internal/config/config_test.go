@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,5 +85,96 @@ func TestLoadRejectsUnsupportedVersion(t *testing.T) {
 	}
 	if _, err := config.Load(repo, filepath.Join(repo, "identity")); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestLoadDefaultsForUnmappedAndMappedHosts(t *testing.T) {
+	repo := t.TempDir()
+	spec := `version: 1
+defaults:
+  roles: [common]
+  vars:
+    env: prod
+    tier: base
+identity:
+  uuid-mapped: media
+hosts:
+  media:
+    roles: [common, extra]
+    vars:
+      tier: media
+      gpu: true
+roles:
+  common:
+    - id: info
+      file:
+        path: /etc/info
+        source: files/info.tmpl
+        mode: "0644"
+  extra:
+    - id: extra-exec
+      when: var:gpu
+      exec:
+        command: "true"
+        creates: /tmp/gofig-never-exists
+`
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "files"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "files/info.tmpl"),
+		[]byte("host={{.Host}} env={{.Vars.env}} tier={{.Vars.tier}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unmapped host with identity file gets defaults and uses hostname for Facts.Host.
+	unmappedID := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(unmappedID, []byte("uuid-unmapped\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := config.Load(repo, unmappedID, config.WithHostname(func() (string, error) {
+		return "mini-server", nil
+	}))
+	if err != nil {
+		t.Fatalf("unmapped load: %v", err)
+	}
+	if len(rs) != 1 {
+		t.Fatalf("got %d resources for unmapped host, want 1", len(rs))
+	}
+	f, ok := rs[0].(*resource.File)
+	if !ok || string(f.Body()) != "host=mini-server env=prod tier=base\n" {
+		t.Fatalf("unmapped rendered %q", f.Body())
+	}
+
+	// Unmapped host falls back to identity UUID if hostname fails.
+	rs, err = config.Load(repo, unmappedID, config.WithHostname(func() (string, error) {
+		return "", errors.New("no hostname")
+	}))
+	if err != nil {
+		t.Fatalf("unmapped fallback load: %v", err)
+	}
+	if f, ok := rs[0].(*resource.File); !ok || string(f.Body()) != "host=uuid-unmapped env=prod tier=base\n" {
+		t.Fatalf("fallback rendered %q", f.Body())
+	}
+
+	// Mapped host inherits defaults, deduplicates roles, and overrides vars.
+	mappedID := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(mappedID, []byte("uuid-mapped\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rs, err = config.Load(repo, mappedID)
+	if err != nil {
+		t.Fatalf("mapped load: %v", err)
+	}
+	if len(rs) != 2 {
+		t.Fatalf("got %d resources for mapped host, want 2 (common should not duplicate)", len(rs))
+	}
+	if f, ok := rs[0].(*resource.File); !ok || string(f.Body()) != "host=media env=prod tier=media\n" {
+		t.Fatalf("mapped rendered %q", f.Body())
+	}
+	if rs[1].ID() != "extra-exec" {
+		t.Fatalf("second resource is %q, want extra-exec", rs[1].ID())
 	}
 }

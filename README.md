@@ -22,8 +22,8 @@ sudo install -m0755 gofig /usr/local/bin/gofig
 # public key and GitHub deploy keys URL. SSH host keys are stored in
 # /etc/gofig/known_hosts (beside --key), isolated from ~/.ssh/known_hosts.
 sudo gofig init -u -r git@github.com:<org>/<config-repo>.git
-# Paste the printed public key into the repo's Settings → Deploy keys (read-only),
-# and add the printed host UUID under identity: in gofig.yaml.
+# Paste the printed public key into the repo's Settings → Deploy keys (read-only).
+# Optionally map the printed host UUID under identity: in gofig.yaml for host-specific roles.
 
 sudo gofig sync --diff --plan  # fetch, preview diff and upstream resource plan; leaves checkout untouched
 sudo gofig sync -u             # fetch and pull/reset the managed checkout to upstream
@@ -79,13 +79,15 @@ for a complete example repository layout.
 
 ```yaml
 version: 1
+defaults:
+  roles: [common]                # optional: applied to all hosts (including unmapped)
 identity:
-  <host-uuid>: media-01          # written to /etc/gofig/identity at init
+  <host-uuid>: media-01          # optional: written to /etc/gofig/identity at init
 hosts:
   media-01:
-    roles: [common, sshd, docker, plex]
+    roles: [sshd, docker, plex]  # appended to defaults.roles (deduped)
     vars:
-      fqdn: media.example.com
+      fqdn: media.example.com    # merged with / overrides defaults.vars
       gpu: true
       ssh_keys:
         - "ssh-ed25519 AAAA... jabba@laptop"
@@ -100,6 +102,10 @@ roles:
         group: root
         reload: "sshd -t && systemctl reload ssh"
 ```
+
+When `defaults:` is defined, unmapped hosts converge using `defaults` (`{{.Host}}`
+is the host's hostname) and mapped hosts inherit `defaults` merged with their
+host-specific `roles` and `vars`. Without `defaults:`, unmapped hosts fail fast.
 
 `when:` accepts `role:name`, `var:key`, and their `!` negations. Templates can
 use `{{.Host}}`, `{{.Roles}}`, and `{{.Vars.key}}`.
