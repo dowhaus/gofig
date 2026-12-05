@@ -40,9 +40,9 @@ of Puppet and Chef. Added features require a reason that is written here first.
 4. Files are written to a temp file, synced, then renamed. The filebucket is
    written and synced BEFORE the target is touched.
 5. Fail fast, but print everything that already changed before exiting.
-6. The CLI defaults to dry-run. `init`, `sync`, `run`, `revert`, and `gc` write
-   only with `-u` / `--update`; `history` and `doctor` are always read-only.
-   There is no `--dry-run` flag.
+6. The CLI defaults to dry-run. `init`, `sync`, `run`, `revert`, `gc`, and
+   `self-update` write only with `-u` / `--update`; `history` and `doctor` are
+   always read-only. There is no `--dry-run` flag.
 7. The config checkout is a managed mirror updated explicitly by `gofig sync`.
    `gofig sync -u` hard-resets it to the upstream commit and removes untracked
    files. `gofig run` reads only the local config directory and never touches

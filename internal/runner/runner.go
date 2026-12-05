@@ -18,6 +18,7 @@ import (
 	"github.com/dowhaus/gofig/internal/git"
 	"github.com/dowhaus/gofig/internal/identity"
 	"github.com/dowhaus/gofig/internal/resource"
+	"github.com/dowhaus/gofig/internal/upgrade"
 )
 
 // Summary is the subset of apprun's run summary used by gofig.
@@ -92,6 +93,12 @@ func (gitRepo) GenerateKey(ctx context.Context, path, comment string) (string, e
 	return git.GenerateKey(ctx, path, comment)
 }
 
+// Updater checks for and installs newer gofig releases.
+type Updater interface {
+	Check(ctx context.Context, currentVersion string) (upgrade.Result, error)
+	Apply(ctx context.Context, currentVersion string) (upgrade.Result, error)
+}
+
 // SyncOptions controls optional preview output during Sync.
 type SyncOptions struct {
 	Diff bool
@@ -105,11 +112,13 @@ type Runner struct {
 	bucket       *bucket.Bucket
 	keyPath      string
 	identityPath string
+	version      string
 	update       bool
 	errOut       io.Writer
 	in           io.Reader
 	summary      Summary
 	git          Git
+	updater      Updater
 }
 
 // Option configures a Runner.
@@ -165,6 +174,24 @@ func WithGit(g Git) Option {
 	}
 }
 
+// WithUpdater overrides the release updater used by SelfUpdate and Sync.
+func WithUpdater(u Updater) Option {
+	return func(r *Runner) {
+		if u != nil {
+			r.updater = u
+		}
+	}
+}
+
+// WithVersion sets the running gofig version used for update checks.
+func WithVersion(version string) Option {
+	return func(r *Runner) {
+		if version != "" {
+			r.version = version
+		}
+	}
+}
+
 // New constructs a Runner. The config and bucket paths are required.
 func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error) {
 	if configDir == "" {
@@ -184,6 +211,7 @@ func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error)
 		in:           os.Stdin,
 		summary:      noopSummary{},
 		git:          gitRepo{},
+		updater:      upgrade.New(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -232,8 +260,17 @@ func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
 // managed mirror, not a development checkout. When opts.Diff is true, the
 // unified diff against upstream is included in the summary. When opts.Plan is
 // true, upstream is extracted to a temporary directory and planned before any
-// checkout reset.
+// checkout reset. On released binaries, Sync also performs a best-effort check
+// for newer gofig releases without failing sync.
 func (r *Runner) Sync(ctx context.Context, opts SyncOptions) error {
+	if err := r.syncRepo(ctx, opts); err != nil {
+		return err
+	}
+	r.checkSelfUpdate(ctx)
+	return nil
+}
+
+func (r *Runner) syncRepo(ctx context.Context, opts SyncOptions) error {
 	if _, err := os.Stat(r.configDir); err != nil {
 		return fmt.Errorf("config repo %s is unavailable; run `gofig init -u -r <repo>`: %w", r.configDir, err)
 	}
@@ -434,6 +471,46 @@ func deployKeysURL(repoURL string) string {
 		}
 	}
 	return ""
+}
+
+// SelfUpdate checks for a newer gofig release and installs it when update mode
+// is enabled.
+func (r *Runner) SelfUpdate(ctx context.Context) error {
+	if !r.update {
+		res, err := r.updater.Check(ctx, r.version)
+		if err != nil {
+			return err
+		}
+		if !res.Outdated {
+			r.summary.AddLinef("gofig up to date (%s)", res.Latest)
+			return nil
+		}
+		r.summary.AddLinef("gofig update available: %s -> %s; pass -u to install", res.Current, res.Latest)
+		return nil
+	}
+	res, err := r.updater.Apply(ctx, r.version)
+	if err != nil {
+		return err
+	}
+	if !res.Updated {
+		r.summary.AddLinef("gofig up to date (%s)", res.Latest)
+		return nil
+	}
+	r.summary.AddLinef("updated gofig: %s -> %s (%s)", res.Current, res.Latest, res.Target)
+	return nil
+}
+
+func (r *Runner) checkSelfUpdate(ctx context.Context) {
+	if r.version == "" || r.version == "dev" {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	res, err := r.updater.Check(checkCtx, r.version)
+	if err != nil || !res.Outdated {
+		return
+	}
+	r.summary.AddLinef("gofig update available: %s -> %s; run `gofig self-update -u`", res.Current, res.Latest)
 }
 
 // History lists filebucket entries without creating the bucket root.

@@ -50,6 +50,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 | `gofig revert -u --hash <hash> --target <path>` | Restore a bucket entry to a target path. |
 | `gofig gc -u [--keep 20] [--age 720h]` | Prune old bucket entries. |
 | `gofig doctor` | Check config, identity, deploy key, `git`, `ssh`, `systemctl`, and `sshd -t`. |
+| `gofig self-update [-u]` | Check GitHub Releases for a newer `gofig` binary; with `-u`, verify SHA-256 checksum and atomically replace the running binary. |
 
 Global flags: `--config-dir`, `--bucket`, `--key`, `-y`. apprun also provides
 `--config` for an appconf config file, `--env`, `--update` / `-u`,
@@ -61,7 +62,9 @@ checkout. Without `-u` it leaves the worktree untouched and reports whether an
 update is available or the checkout is dirty; pass `--diff` / `-d` to print the
 unified diff and `--plan` / `-p` to extract the upstream commit to a temporary
 directory and plan resource drift against it. With `-u` it hard-resets the
-checkout to upstream and removes untracked files.
+checkout to upstream and removes untracked files. On released binaries, `sync`
+also performs a best-effort check for newer `gofig` releases and prints a
+notice without failing or auto-installing.
 
 `gofig run` reads only the local config directory and never invokes git or
 contacts the network, so hosts can still converge when GitHub is unreachable.

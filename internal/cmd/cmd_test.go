@@ -165,3 +165,16 @@ func TestDoctorRun(t *testing.T) {
 		t.Fatalf("doctor: %v", err)
 	}
 }
+
+func TestSelfUpdateMissingConfigDirError(t *testing.T) {
+	if err := runCLI(t, "self-update", "--config-dir", ""); err == nil {
+		t.Fatal("expected a runner error for an empty config dir")
+	}
+}
+
+func TestSelfUpdateCommandDispatch(t *testing.T) {
+	_ = runCLI(t, "self-update",
+		"--config-dir", t.TempDir(),
+		"--bucket", filepath.Join(t.TempDir(), "bucket"),
+	)
+}
