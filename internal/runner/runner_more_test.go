@@ -10,7 +10,23 @@ import (
 	"testing"
 
 	"github.com/dowhaus/gofig/internal/runner"
+	"github.com/dowhaus/gofig/internal/upgrade"
 )
+
+type fakeUpdater struct {
+	checkRes upgrade.Result
+	checkErr error
+	applyRes upgrade.Result
+	applyErr error
+}
+
+func (f *fakeUpdater) Check(context.Context, string) (upgrade.Result, error) {
+	return f.checkRes, f.checkErr
+}
+
+func (f *fakeUpdater) Apply(context.Context, string) (upgrade.Result, error) {
+	return f.applyRes, f.applyErr
+}
 
 type fakeGit struct {
 	fetchErr         error
@@ -284,8 +300,122 @@ func TestInitPropagatesInitRemoteError(t *testing.T) {
 	}
 }
 
+func TestSyncChecksSelfUpdateBestEffort(t *testing.T) {
+	ctx := context.Background()
+
+	// Outdated release adds notice to sync summary.
+	s := newSummary()
+	r := syncRunner(t, &fakeGit{head: "aaa", upstream: "aaa"},
+		runner.WithVersion("v0.1.2"),
+		runner.WithUpdater(&fakeUpdater{checkRes: upgrade.Result{Current: "v0.1.2", Latest: "v0.2.0", Outdated: true}}),
+		runner.WithSummary(s))
+	if err := r.Sync(ctx, runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("gofig update available: v0.1.2 -> v0.2.0") {
+		t.Fatalf("missing update notice:\n%s", s.text())
+	}
+
+	// Update check error is non-fatal during sync.
+	s = newSummary()
+	r = syncRunner(t, &fakeGit{head: "aaa", upstream: "aaa"},
+		runner.WithVersion("v0.1.2"),
+		runner.WithUpdater(&fakeUpdater{checkErr: errors.New("offline")}),
+		runner.WithSummary(s))
+	if err := r.Sync(ctx, runner.SyncOptions{}); err != nil {
+		t.Fatalf("sync should ignore self-update check errors: %v", err)
+	}
+	if s.has("gofig update available") {
+		t.Fatalf("unexpected update notice:\n%s", s.text())
+	}
+
+	// Dev builds skip self-update check.
+	r = syncRunner(t, &fakeGit{head: "aaa", upstream: "aaa"},
+		runner.WithVersion("dev"),
+		runner.WithUpdater(&fakeUpdater{checkRes: upgrade.Result{Current: "dev", Latest: "v0.2.0", Outdated: true}}),
+		runner.WithSummary(s))
+	if err := r.Sync(ctx, runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if s.has("gofig update available") {
+		t.Fatalf("dev build should skip notice:\n%s", s.text())
+	}
+}
+
+func TestSelfUpdateDryRunAndApply(t *testing.T) {
+	ctx := context.Background()
+
+	// Dry-run check error.
+	r := syncRunner(t, &fakeGit{}, runner.WithUpdater(&fakeUpdater{checkErr: errors.New("net")}))
+	if err := r.SelfUpdate(ctx); err == nil {
+		t.Fatal("expected check error")
+	}
+
+	// Dry-run up to date.
+	s := newSummary()
+	r = syncRunner(t, &fakeGit{},
+		runner.WithVersion("v0.2.0"),
+		runner.WithUpdater(&fakeUpdater{checkRes: upgrade.Result{Current: "v0.2.0", Latest: "v0.2.0"}}),
+		runner.WithSummary(s))
+	if err := r.SelfUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("gofig up to date (v0.2.0)") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+
+	// Dry-run update available.
+	s = newSummary()
+	r = syncRunner(t, &fakeGit{},
+		runner.WithVersion("v0.1.2"),
+		runner.WithUpdater(&fakeUpdater{checkRes: upgrade.Result{Current: "v0.1.2", Latest: "v0.2.0", Outdated: true}}),
+		runner.WithSummary(s))
+	if err := r.SelfUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("gofig update available: v0.1.2 -> v0.2.0; pass -u to install") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+
+	// Apply error.
+	r = syncRunner(t, &fakeGit{},
+		runner.WithUpdate(true),
+		runner.WithUpdater(&fakeUpdater{applyErr: errors.New("checksum")}))
+	if err := r.SelfUpdate(ctx); err == nil {
+		t.Fatal("expected apply error")
+	}
+
+	// Apply already up to date.
+	s = newSummary()
+	r = syncRunner(t, &fakeGit{},
+		runner.WithUpdate(true),
+		runner.WithUpdater(&fakeUpdater{applyRes: upgrade.Result{Current: "v0.2.0", Latest: "v0.2.0"}}),
+		runner.WithSummary(s))
+	if err := r.SelfUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("gofig up to date (v0.2.0)") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+
+	// Apply installs update.
+	s = newSummary()
+	r = syncRunner(t, &fakeGit{},
+		runner.WithUpdate(true),
+		runner.WithUpdater(&fakeUpdater{applyRes: upgrade.Result{
+			Current: "v0.1.2", Latest: "v0.2.0", Target: "/usr/local/bin/gofig", Outdated: true, Updated: true,
+		}}),
+		runner.WithSummary(s))
+	if err := r.SelfUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("updated gofig: v0.1.2 -> v0.2.0 (/usr/local/bin/gofig)") {
+		t.Fatalf("unexpected summary:\n%s", s.text())
+	}
+}
+
 func TestNewIgnoresNilDependencies(t *testing.T) {
-	r, err := runner.New(t.TempDir(), t.TempDir(), "", nil, runner.WithGit(nil), runner.WithSummary(nil))
+	r, err := runner.New(t.TempDir(), t.TempDir(), "", nil, runner.WithGit(nil), runner.WithSummary(nil), runner.WithUpdater(nil), runner.WithVersion(""))
 	if err != nil || r == nil {
 		t.Fatalf("New = %v, %v", r, err)
 	}

@@ -15,6 +15,7 @@ func syncCmd(c *apprun.Cmd) func() error {
 			c.GetString("bucket"),
 			c.GetString("key"),
 			runner.WithUpdate(c.GetBool("update")),
+			runner.WithVersion(apprun.Version),
 			runner.WithSummary(c.AddSummary("gofig")),
 		)
 		if err != nil {
