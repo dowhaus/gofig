@@ -19,7 +19,8 @@ sudo install -m0755 gofig /usr/local/bin/gofig
 
 # Bootstrap the host. Creates /etc/gofig (0700), generates /etc/gofig/deploy_key,
 # creates /etc/gofig/identity, configures the config repo remote, and prints the
-# public key and GitHub deploy keys URL.
+# public key and GitHub deploy keys URL. SSH host keys are stored in
+# /etc/gofig/known_hosts (beside --key), isolated from ~/.ssh/known_hosts.
 sudo gofig init -u -r git@github.com:<org>/<config-repo>.git
 # Paste the printed public key into the repo's Settings → Deploy keys (read-only),
 # and add the printed host UUID under identity: in gofig.yaml.
@@ -40,7 +41,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 
 | Command | Meaning |
 |---|---|
-| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize or clone the config repo. |
+| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize the config repo remote (offline; `gofig sync -u` pulls). |
 | `gofig sync [--diff] [--plan]` | Fetch upstream, report pending updates and dirty state (`--diff` / `-d` prints unified diff, `--plan` / `-p` plans drift against the upstream commit). Leaves worktree untouched. |
 | `gofig sync -u` | Fetch, hard-reset the managed checkout to upstream, and remove untracked files. |
 | `gofig run` | Plan drift against the local config directory. Never writes or touches git/network. |

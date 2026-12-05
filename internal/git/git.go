@@ -13,7 +13,8 @@ import (
 )
 
 func sshCommand(key string) string {
-	return fmt.Sprintf("ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new", key)
+	knownHosts := filepath.Join(filepath.Dir(key), "known_hosts")
+	return fmt.Sprintf("ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=%s", key, knownHosts)
 }
 
 func command(ctx context.Context, key string, args ...string) *exec.Cmd {
@@ -45,8 +46,12 @@ func Clone(ctx context.Context, url, dir, key string) error {
 }
 
 // InitRemote initializes an empty git repository in dir with origin set to url,
-// without contacting the remote.
+// without contacting the remote. If dir is already a git repository, it updates
+// origin's URL idempotently.
 func InitRemote(ctx context.Context, url, dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return run(ctx, "", "-C", dir, "remote", "set-url", "origin", url)
+	}
 	if err := ensureEmptyDir(dir); err != nil {
 		return err
 	}
