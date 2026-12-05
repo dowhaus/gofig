@@ -14,10 +14,14 @@ builds:
       - amd64
       - arm64
 
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
 checksum:
   name_template: checksums.txt
 
 release:
+  mode: keep-existing
   github:
     owner: dowhaus
     name: gofig

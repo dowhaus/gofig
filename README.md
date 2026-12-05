@@ -10,7 +10,7 @@ See [DESIGN.md](DESIGN.md) for architecture and scope.
 
 ```sh
 # Pinned release with checksum verification.
-GOFIG_VERSION=0.1.0
+GOFIG_VERSION=0.1.1
 curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION}/gofig_${GOFIG_VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/dowhaus/gofig/releases/download/v${GOFIG_VERSION}/checksums.txt"
 sha256sum -c checksums.txt --ignore-missing
