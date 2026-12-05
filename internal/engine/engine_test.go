@@ -407,3 +407,34 @@ func TestApplyDefaultConfirmDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type diffResource struct {
+	scripted
+	diff    string
+	diffErr error
+}
+
+func (d *diffResource) Diff(context.Context) (string, error) {
+	return d.diff, d.diffErr
+}
+
+func TestPlanIncludesDiffAndPropagatesDiffError(t *testing.T) {
+	e := &engine.Engine{}
+	okRes := &diffResource{diff: "--- /dev/null\n+++ /etc/motd\n@@ -0,0 +1,1 @@\n+hi"}
+	okRes.id = "f1"
+	okRes.drifts = []bool{true}
+	changes, err := e.Plan(context.Background(), []resource.Resource{okRes})
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Diff != okRes.diff {
+		t.Fatalf("unexpected diff: %+v", changes)
+	}
+
+	badRes := &diffResource{diffErr: io.ErrUnexpectedEOF}
+	badRes.id = "f2"
+	badRes.drifts = []bool{true}
+	if _, err := e.Plan(context.Background(), []resource.Resource{badRes}); err == nil {
+		t.Fatal("expected diff error")
+	}
+}

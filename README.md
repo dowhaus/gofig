@@ -44,8 +44,8 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 | `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize the config repo remote (offline; `gofig sync -u` pulls). |
 | `gofig sync [--diff] [--plan]` | Fetch upstream, report pending updates and dirty state (`--diff` / `-d` prints unified diff, `--plan` / `-p` plans drift against the upstream commit). Leaves worktree untouched. |
 | `gofig sync -u` | Fetch, hard-reset the managed checkout to upstream, and remove untracked files. |
-| `gofig run` | Plan drift against the local config directory. Never writes or touches git/network. |
-| `gofig run -u [-y]` | Converge drift against the local config directory. |
+| `gofig run [--diff]` | Plan drift against the local config directory (`--diff` / `-d` or `--verbose` prints file diffs). Never writes or touches git/network. |
+| `gofig run -u [-y] [--diff]` | Converge drift against the local config directory. |
 | `gofig history` | List filebucket entries. |
 | `gofig revert -u --hash <hash> --target <path>` | Restore a bucket entry to a target path. |
 | `gofig gc -u [--keep 20] [--age 720h]` | Prune old bucket entries. |
@@ -68,8 +68,9 @@ notice without failing or auto-installing.
 
 `gofig run` reads only the local config directory and never invokes git or
 contacts the network, so hosts can still converge when GitHub is unreachable.
-Without `-u` it plans and prints drift; with `-u` it applies changes, asking for
-confirmation unless `-y` / `--yes` is passed.
+Without `-u` it plans and prints drift (pass `--diff` / `-d` or `--verbose` to
+include unified diffs for drifted files); with `-u` it applies changes, asking
+for confirmation unless `-y` / `--yes` is passed.
 
 ## Config format
 

@@ -52,3 +52,9 @@ type Resource interface {
 type Backupper interface {
 	Backup(b *bucket.Bucket, runID string) error
 }
+
+// Differ is implemented by resources that can render a human-readable diff
+// between current on-disk state and desired state.
+type Differ interface {
+	Diff(ctx context.Context) (string, error)
+}

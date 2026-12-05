@@ -161,7 +161,7 @@ func TestFileCheckModeDrift(t *testing.T) {
 	if err != nil || !drift {
 		t.Fatalf("drift=%v detail=%q err=%v", drift, detail, err)
 	}
-	if !strings.HasPrefix(detail, "mode ") {
+	if !strings.HasPrefix(detail, path+": mode ") {
 		t.Fatalf("detail = %q", detail)
 	}
 }

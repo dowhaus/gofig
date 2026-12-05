@@ -21,6 +21,7 @@ type Change struct {
 	Phase  string `json:"phase"`
 	State  string `json:"state"` // drift | ok
 	Detail string `json:"detail,omitempty"`
+	Diff   string `json:"diff,omitempty"`
 }
 
 // Result reports whether a resource actually changed during apply.
@@ -54,11 +55,18 @@ func (e *Engine) Plan(ctx context.Context, rs []resource.Resource) ([]Change, er
 			return nil, fmt.Errorf("%s: %w", r.ID(), err)
 		}
 		state := "ok"
+		var diff string
 		if drifted {
 			state = "drift"
+			if d, ok := r.(resource.Differ); ok {
+				diff, err = d.Diff(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("%s: diff: %w", r.ID(), err)
+				}
+			}
 		}
 		changes = append(changes, Change{
-			ID: r.ID(), Phase: r.Phase().String(), State: state, Detail: detail,
+			ID: r.ID(), Phase: r.Phase().String(), State: state, Detail: detail, Diff: diff,
 		})
 	}
 	return changes, nil
