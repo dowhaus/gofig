@@ -1,27 +1,30 @@
 version: 1
 
+# Optional defaults applied to every host (including hosts whose UUID is not yet
+# mapped under identity:). Mapped hosts inherit defaults and append their own
+# roles / override vars.
+defaults:
+  roles: [common]
+  vars:
+    ssh_user: admin
+    ssh_keys:
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourPublicKey admin@workstation"
+
 # Map each host's /etc/gofig/identity UUID (printed by `gofig init`) to a
-# profile under hosts:. Until added, the host's hostname is used as fallback.
+# host-specific profile under hosts:.
 identity:
   # 4f1c2b90-1234-4abc-9def-0123456789ab: app-01
 
 hosts:
   app-01:
-    roles: [common, sshd, docker]
+    roles: [sshd, docker]
     vars:
       fqdn: app-01.example.com
-      ssh_user: admin
       enable_gpu: false
-      ssh_keys:
-        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourPublicKey admin@workstation"
 
   backup-01:
-    roles: [common]
     vars:
       fqdn: backup-01.example.com
-      ssh_user: admin
-      ssh_keys:
-        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourPublicKey admin@workstation"
 
 roles:
   common:

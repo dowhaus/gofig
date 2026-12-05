@@ -4,6 +4,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 type Spec struct {
 	Version  int               `yaml:"version"`
+	Defaults *Host             `yaml:"defaults"`
 	Identity map[string]string `yaml:"identity"` // host UUID -> profile name
 	Hosts    map[string]Host   `yaml:"hosts"`
 	Roles    map[string][]Def  `yaml:"roles"`
@@ -77,13 +79,9 @@ func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, er
 		return nil, fmt.Errorf("unsupported config version %d (want 1)", spec.Version)
 	}
 
-	profile, err := resolveProfile(spec, identityPath, cfg.hostname)
+	profile, host, err := resolveHost(spec, identityPath, cfg.hostname)
 	if err != nil {
 		return nil, err
-	}
-	host, ok := spec.Hosts[profile]
-	if !ok {
-		return nil, fmt.Errorf("host profile %q has no entry in hosts", profile)
 	}
 	facts := Facts{Host: profile, Roles: host.Roles, Vars: host.Vars}
 
@@ -111,29 +109,70 @@ func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, er
 	return out, nil
 }
 
-// resolveProfile prefers the UUID identity file so host renames do not change
-// which config applies. The hostname is a fallback for first boot.
-func resolveProfile(spec Spec, identityPath string, hostname func() (string, error)) (string, error) {
+// resolveHost prefers the UUID identity file so host renames do not change
+// which config applies. The hostname is a fallback when no identity file
+// exists. If defaults is defined, unmapped hosts receive defaults directly and
+// mapped hosts inherit defaults merged with their host-specific roles and vars.
+func resolveHost(spec Spec, identityPath string, hostname func() (string, error)) (string, Host, error) {
 	id := ""
+	fromIdentity := false
 	if raw, err := os.ReadFile(identityPath); err == nil { //nolint:gosec // identityPath is configured by caller
 		id = strings.TrimSpace(string(raw))
+		fromIdentity = id != ""
 	} else if !os.IsNotExist(err) {
-		return "", err
+		return "", Host{}, err
 	}
 	if id == "" {
 		var err error
 		id, err = hostname()
 		if err != nil {
-			return "", err
+			return "", Host{}, err
 		}
 	}
 	if profile, ok := spec.Identity[id]; ok {
-		return profile, nil
+		host, ok := spec.Hosts[profile]
+		if !ok {
+			return "", Host{}, fmt.Errorf("host profile %q has no entry in hosts", profile)
+		}
+		return profile, mergeHost(spec.Defaults, host), nil
 	}
-	if _, ok := spec.Hosts[id]; ok {
-		return id, nil
+	if host, ok := spec.Hosts[id]; ok {
+		return id, mergeHost(spec.Defaults, host), nil
 	}
-	return "", fmt.Errorf("no profile for identity %q; add it under identity", id)
+	if spec.Defaults != nil {
+		hostName := id
+		if fromIdentity {
+			if h, err := hostname(); err == nil && h != "" {
+				hostName = h
+			}
+		}
+		return hostName, mergeHost(spec.Defaults, Host{}), nil
+	}
+	return "", Host{}, fmt.Errorf("no profile for identity %q; add it under identity", id)
+}
+
+func mergeHost(defaults *Host, host Host) Host {
+	if defaults == nil {
+		return host
+	}
+	roles := make([]string, 0, len(defaults.Roles)+len(host.Roles))
+	for _, r := range defaults.Roles {
+		if !slices.Contains(roles, r) {
+			roles = append(roles, r)
+		}
+	}
+	for _, r := range host.Roles {
+		if !slices.Contains(roles, r) {
+			roles = append(roles, r)
+		}
+	}
+	var vars map[string]any
+	if len(defaults.Vars) > 0 || len(host.Vars) > 0 {
+		vars = make(map[string]any, len(defaults.Vars)+len(host.Vars))
+		maps.Copy(vars, defaults.Vars)
+		maps.Copy(vars, host.Vars)
+	}
+	return Host{Roles: roles, Vars: vars}
 }
 
 // included evaluates a when condition:
