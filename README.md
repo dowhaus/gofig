@@ -17,10 +17,10 @@ sha256sum -c checksums.txt --ignore-missing
 tar -xzf gofig_linux_amd64.tar.gz gofig
 sudo install -m0755 gofig /usr/local/bin/gofig
 
-# Bootstrap the host. Creates /etc/gofig (0700), generates /etc/gofig/deploy_key,
-# creates /etc/gofig/identity, configures the config repo remote, and prints the
-# public key and GitHub deploy keys URL. SSH host keys are stored in
-# /etc/gofig/known_hosts (beside --key), isolated from ~/.ssh/known_hosts.
+# Bootstrap the host. Creates /etc/gofig (0700), generates /etc/gofig/deploy_key
+# and /etc/gofig/age.key, creates /etc/gofig/identity, configures the config repo
+# remote, and prints the deploy public key, age public key, and GitHub deploy keys URL.
+# SSH host keys are stored in /etc/gofig/known_hosts (beside --key), isolated from ~/.ssh/known_hosts.
 sudo gofig init -u -r git@github.com:<org>/<config-repo>.git
 # Paste the printed public key into the repo's Settings → Deploy keys (read-only).
 # Optionally map the printed host UUID under identity: in gofig.yaml for host-specific roles.
@@ -41,7 +41,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 
 | Command | Meaning |
 |---|---|
-| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` if missing, create `/etc/gofig/identity`, and initialize the config repo remote (offline; `gofig sync -u` pulls). |
+| `gofig init -u -r <repo-url>` | Create `/etc/gofig` (`0700`), generate `/etc/gofig/deploy_key` and `/etc/gofig/age.key` if missing, create `/etc/gofig/identity`, and initialize the config repo remote (offline; `gofig sync -u` pulls). |
 | `gofig sync [--diff] [--plan]` | Fetch upstream, report pending updates and dirty state (`--diff` / `-d` prints unified diff, `--plan` / `-p` plans drift against the upstream commit). Leaves worktree untouched. |
 | `gofig sync -u` | Fetch, hard-reset the managed checkout to upstream, and remove untracked files. |
 | `gofig run [--diff]` | Plan drift against the local config directory (`--diff` / `-d` or `--verbose` prints file diffs). Never writes or touches git/network. |
@@ -110,6 +110,33 @@ host-specific `roles` and `vars`. Without `defaults:`, unmapped hosts fail fast.
 
 `when:` accepts `role:name`, `var:key`, and their `!` negations. Templates can
 use `{{.Host}}`, `{{.Roles}}`, and `{{.Vars.key}}`.
+
+### Encrypted secrets (`age`)
+
+`gofig init` generates a dedicated host X25519 key at `/etc/gofig/age.key`
+(`0600`) and prints its `age1...` public key. Encrypt secret files on your
+workstation to both your own `age` public key and the target host's key:
+
+```sh
+age -r <your-age-pubkey> -r <host-age-pubkey> -o secrets/app.env.age app.env
+```
+
+Reference the encrypted file in `gofig.yaml` with `decrypt: age`:
+
+```yaml
+- id: app-env
+  file:
+    path: /srv/app/.env
+    source: secrets/app.env.age
+    decrypt: age
+    mode: "0600"
+    owner: root
+    group: root
+```
+
+Resources with `decrypt: age` (or `sensitive: true`) are decrypted in memory
+without template expansion, redact diffs in `--diff` / `--verbose`, and are
+never copied into `/var/lib/gofig/bucket`.
 
 ## Filebucket
 

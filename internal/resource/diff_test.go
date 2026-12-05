@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dowhaus/gofig/internal/bucket"
 	"github.com/dowhaus/gofig/internal/resource"
 )
 
@@ -134,5 +135,48 @@ func TestFileDiffBinaryAndReadError(t *testing.T) {
 	fDir.SetContent([]byte(fDir.Content))
 	if _, err := fDir.Diff(ctx); err == nil {
 		t.Fatal("expected read error for directory path")
+	}
+}
+
+func TestFileSensitiveAndDecryptValidation(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.env")
+	if err := os.WriteFile(path, []byte("OLD=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &resource.File{Path: path, Content: "NEW=top-secret\n", Mode: "0600", Sensitive: true}
+	f.SetContent([]byte(f.Content))
+
+	diff, err := f.Diff(ctx)
+	if err != nil {
+		t.Fatalf("sensitive diff: %v", err)
+	}
+	if !strings.Contains(diff, "sensitive file diff redacted") || strings.Contains(diff, "top-secret") {
+		t.Fatalf("expected redacted diff, got:\n%s", diff)
+	}
+
+	b, err := bucket.New(filepath.Join(dir, "bucket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Backup(b, "run-1"); err != nil {
+		t.Fatalf("sensitive backup: %v", err)
+	}
+	entries, err := b.List()
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("sensitive file should not be bucketed: entries=%v err=%v", entries, err)
+	}
+
+	badDecrypt := &resource.File{Path: path, Source: "a.age", Decrypt: "gpg"}
+	badDecrypt.SetContent([]byte("x"))
+	if err := badDecrypt.Validate(); err == nil {
+		t.Fatal("expected unsupported decrypt error")
+	}
+
+	inlineDecrypt := &resource.File{Path: path, Content: "x", Decrypt: "age"}
+	if err := inlineDecrypt.Validate(); err == nil {
+		t.Fatal("expected decrypt-requires-source error")
 	}
 }

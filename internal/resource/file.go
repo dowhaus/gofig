@@ -39,14 +39,16 @@ func (osFileFS) Rename(oldpath, newpath string) error { return os.Rename(oldpath
 
 // File manages the full contents, mode, and ownership of a target file.
 type File struct {
-	IDField string `yaml:"id"`
-	Path    string `yaml:"path"`
-	Source  string `yaml:"source"`  // repo-relative template path
-	Content string `yaml:"content"` // inline content (exactly one of source/content)
-	Mode    string `yaml:"mode"`    // octal string, e.g. "0644"
-	Owner   string `yaml:"owner"`
-	Group   string `yaml:"group"`
-	Reload  string `yaml:"reload"` // shell command, only when changed
+	IDField   string `yaml:"id"`
+	Path      string `yaml:"path"`
+	Source    string `yaml:"source"`  // repo-relative template path
+	Content   string `yaml:"content"` // inline content (exactly one of source/content)
+	Mode      string `yaml:"mode"`    // octal string, e.g. "0644"
+	Owner     string `yaml:"owner"`
+	Group     string `yaml:"group"`
+	Reload    string `yaml:"reload"`    // shell command, only when changed
+	Decrypt   string `yaml:"decrypt"`   // optional: "age"
+	Sensitive bool   `yaml:"sensitive"` // redact diffs and skip filebucket backup
 
 	// FS overrides atomic temp-file operations; nil uses the OS filesystem.
 	FS FileFS `yaml:"-"`
@@ -93,6 +95,14 @@ func (f *File) Validate() error {
 	}
 	if (f.Source == "") == (f.Content == "") {
 		return fmt.Errorf("file %s: set exactly one of source or content", f.ID())
+	}
+	if f.Decrypt != "" {
+		if f.Decrypt != "age" {
+			return fmt.Errorf("file %s: unsupported decrypt %q (want age)", f.ID(), f.Decrypt)
+		}
+		if f.Source == "" {
+			return fmt.Errorf("file %s: decrypt requires source", f.ID())
+		}
 	}
 	if len(f.body) == 0 && f.Content != "" {
 		f.body = []byte(f.Content)
@@ -203,6 +213,9 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 }
 
 func (f *File) Backup(b *bucket.Bucket, runID string) error {
+	if f.Sensitive {
+		return nil
+	}
 	return b.Save(f.Path, runID)
 }
 
@@ -220,6 +233,9 @@ func (f *File) Diff(_ context.Context) (string, error) {
 	}
 	if bytes.Equal(got, f.body) {
 		return "", nil
+	}
+	if f.Sensitive {
+		return fmt.Sprintf("--- %s\n+++ %s\n(sensitive file diff redacted)", oldName, f.Path), nil
 	}
 	if bytes.IndexByte(got, 0) >= 0 || bytes.IndexByte(f.body, 0) >= 0 {
 		return fmt.Sprintf("--- %s\n+++ %s\nbinary files differ", oldName, f.Path), nil

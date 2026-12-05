@@ -12,6 +12,7 @@ import (
 	"text/template"
 
 	"github.com/dowhaus/gofig/internal/resource"
+	"github.com/dowhaus/gofig/internal/secret"
 	"gopkg.in/yaml.v3"
 )
 
@@ -44,7 +45,8 @@ type Facts struct {
 }
 
 type loadOptions struct {
-	hostname func() (string, error)
+	hostname   func() (string, error)
+	ageKeyPath string
 }
 
 // Option configures Load.
@@ -59,9 +61,21 @@ func WithHostname(fn func() (string, error)) Option {
 	}
 }
 
+// WithAgeKeyPath overrides the age identity file used for decrypt: age resources.
+func WithAgeKeyPath(path string) Option {
+	return func(o *loadOptions) {
+		if path != "" {
+			o.ageKeyPath = path
+		}
+	}
+}
+
 // Load reads gofig.yaml from repoDir and resolves it for the current host.
 func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, error) {
-	cfg := loadOptions{hostname: os.Hostname}
+	cfg := loadOptions{
+		hostname:   os.Hostname,
+		ageKeyPath: secret.KeyPath(repoDir),
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -99,7 +113,7 @@ func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, er
 			if !include {
 				continue
 			}
-			r, err := materialize(def, repoDir, facts)
+			r, err := materialize(def, repoDir, facts, cfg.ageKeyPath)
 			if err != nil {
 				return nil, fmt.Errorf("role %s: %w", role, err)
 			}
@@ -226,7 +240,7 @@ func truthy(v any) bool {
 	}
 }
 
-func materialize(def Def, repoDir string, facts Facts) (resource.Resource, error) {
+func materialize(def Def, repoDir string, facts Facts, ageKeyPath string) (resource.Resource, error) {
 	n := 0
 	if def.File != nil {
 		n++
@@ -265,15 +279,24 @@ func materialize(def Def, repoDir string, facts Facts) (resource.Resource, error
 			if err != nil {
 				return nil, err
 			}
-			tmpl, err := template.New(filepath.Base(path)).Option("missingkey=error").Parse(string(raw))
-			if err != nil {
-				return nil, fmt.Errorf("template %s: %w", path, err)
+			if def.File.Decrypt == "age" {
+				def.File.Sensitive = true
+				plain, err := secret.Decrypt(raw, ageKeyPath)
+				if err != nil {
+					return nil, fmt.Errorf("decrypt %s: %w", def.File.Source, err)
+				}
+				def.File.SetContent(plain)
+			} else {
+				tmpl, err := template.New(filepath.Base(path)).Option("missingkey=error").Parse(string(raw))
+				if err != nil {
+					return nil, fmt.Errorf("template %s: %w", path, err)
+				}
+				var buf bytes.Buffer
+				if err := tmpl.Execute(&buf, facts); err != nil {
+					return nil, fmt.Errorf("render %s: %w", path, err)
+				}
+				def.File.SetContent(buf.Bytes())
 			}
-			var buf bytes.Buffer
-			if err := tmpl.Execute(&buf, facts); err != nil {
-				return nil, fmt.Errorf("render %s: %w", path, err)
-			}
-			def.File.SetContent(buf.Bytes())
 		}
 		return def.File, def.File.Validate()
 	}
