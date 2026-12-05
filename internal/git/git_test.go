@@ -284,6 +284,10 @@ func TestInitRemoteAndBootstrapSync(t *testing.T) {
 	if err := git.InitRemote(ctx, src, dir); err != nil {
 		t.Fatal(err)
 	}
+	// Re-running InitRemote on an existing repo updates origin idempotently.
+	if err := git.InitRemote(ctx, src, dir); err != nil {
+		t.Fatal(err)
+	}
 	if err := git.Fetch(ctx, dir, ""); err != nil {
 		t.Fatal(err)
 	}

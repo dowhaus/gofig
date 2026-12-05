@@ -361,6 +361,34 @@ func TestInitGeneratesKeyAndBootstrapsSyncAndRun(t *testing.T) {
 		t.Fatalf("deploy key not created: %v", err)
 	}
 
+	// Re-running init (dry-run and update) is idempotent and reuses the existing key.
+	reDrySum := newSummary()
+	r, err = runner.New(repo, bucketRoot, keyPath, runner.WithSummary(reDrySum))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, upstream); err != nil {
+		t.Fatal(err)
+	}
+	if !reDrySum.has("would reuse deploy key") {
+		t.Fatalf("unexpected reuse dry-run summary:\n%s", reDrySum.text())
+	}
+
+	reInitSum := newSummary()
+	r, err = runner.New(repo, bucketRoot, keyPath,
+		runner.WithUpdate(true),
+		runner.WithSummary(reInitSum),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, upstream); err != nil {
+		t.Fatal(err)
+	}
+	if !reInitSum.has("using existing deploy key") || !reInitSum.has("ssh-ed25519 ") {
+		t.Fatalf("unexpected reuse init summary:\n%s", reInitSum.text())
+	}
+
 	// Write a matching identity for upstream's gofig.yaml and verify sync --plan and sync -u work on the unborn repo.
 	idPath := filepath.Join(gofigDir, "identity")
 	if err := os.WriteFile(idPath, []byte("host-1\n"), 0600); err != nil {

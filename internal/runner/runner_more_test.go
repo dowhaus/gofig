@@ -480,6 +480,21 @@ func TestInitWithKeyGenGithubURLAndErrors(t *testing.T) {
 		t.Fatal("expected initRemote error")
 	}
 
+	// Missing .pub file when deploy key already exists.
+	existingKey := filepath.Join(base, "existing_key")
+	if err := os.WriteFile(existingKey, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err = runner.New(filepath.Join(base, "cfg4b"), filepath.Join(base, "bucket"), existingKey,
+		runner.WithGit(&fakeGit{}),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@github.com:dowhaus/gofig-dowhaus.git"); err == nil {
+		t.Fatal("expected missing .pub file error")
+	}
+
 	// Identity Ensure error when identity dir is read-only.
 	if os.Geteuid() != 0 {
 		roDir := filepath.Join(base, "ro")

@@ -336,11 +336,11 @@ func (r *Runner) planRef(ctx context.Context, ref string) error {
 	return nil
 }
 
-// Init prepares the host for gofig when update mode is enabled. If keyPath is
-// set and does not exist yet, Init generates a deploy keypair, creates the host
-// identity, configures the empty git repo remote, and prints the public key and
-// next steps so the user can add the deploy key before running `gofig sync -u`.
-// If keyPath is empty or already exists, Init clones repoURL directly.
+// Init prepares the host for gofig when update mode is enabled. When keyPath
+// is set, Init is offline and idempotent: it initializes (or updates) the git
+// remote, ensures the host identity, generates the deploy keypair if missing
+// (or reuses the existing one), and prints the public key and next steps before
+// running `gofig sync -u`. When keyPath is empty, Init clones repoURL directly.
 func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	if repoURL == "" {
 		return errors.New("repo URL is required")
@@ -356,8 +356,12 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 		}
 	}
 	if !r.update {
-		if needKey {
-			r.summary.AddLinef("would generate deploy key at %s", r.keyPath)
+		if r.keyPath != "" {
+			if needKey {
+				r.summary.AddLinef("would generate deploy key at %s", r.keyPath)
+			} else {
+				r.summary.AddLinef("would reuse deploy key at %s", r.keyPath)
+			}
 			r.summary.AddLinef("would initialize %s with remote %s", r.configDir, repoURL)
 		} else {
 			r.summary.AddLinef("would clone %s into %s", repoURL, r.configDir)
@@ -365,25 +369,36 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 		r.summary.AddLinef("would ensure host identity at %s", r.identityPath)
 		return nil
 	}
+	if r.keyPath != "" {
+		if err := r.git.InitRemote(ctx, repoURL, r.configDir); err != nil {
+			return fmt.Errorf("initialize config repo (is git installed?): %w", err)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(r.identityPath), 0700); err != nil {
 		return err
 	}
 	if err := identity.Ensure(r.identityPath); err != nil {
 		return err
 	}
-	hostID, err := readIdentity(r.identityPath)
+	hostID, err := readTrimmed(r.identityPath)
 	if err != nil {
 		return err
 	}
-	if needKey {
-		pub, err := r.git.GenerateKey(ctx, r.keyPath, keyComment())
-		if err != nil {
-			return fmt.Errorf("generate deploy key: %w", err)
+	if r.keyPath != "" {
+		var pub string
+		if needKey {
+			pub, err = r.git.GenerateKey(ctx, r.keyPath, keyComment())
+			if err != nil {
+				return fmt.Errorf("generate deploy key: %w", err)
+			}
+			r.summary.AddLinef("created deploy key at %s", r.keyPath)
+		} else {
+			pub, err = readTrimmed(r.keyPath + ".pub")
+			if err != nil {
+				return fmt.Errorf("read deploy public key: %w", err)
+			}
+			r.summary.AddLinef("using existing deploy key at %s", r.keyPath)
 		}
-		if err := r.git.InitRemote(ctx, repoURL, r.configDir); err != nil {
-			return err
-		}
-		r.summary.AddLinef("created deploy key at %s", r.keyPath)
 		r.summary.AddLinef("host identity: %s (%s)", hostID, r.identityPath)
 		r.summary.AddLinef("initialized config repo at %s -> %s", r.configDir, repoURL)
 		if keysURL := deployKeysURL(repoURL); keysURL != "" {
@@ -403,8 +418,8 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	return nil
 }
 
-func readIdentity(path string) (string, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // path is the configured host identity file
+func readTrimmed(path string) (string, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // path is a configured gofig identity or public key file
 	if err != nil {
 		return "", err
 	}

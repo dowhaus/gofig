@@ -19,7 +19,8 @@ sudo install -m0755 gofig /usr/local/bin/gofig
 
 # Bootstrap the host. Creates /etc/gofig (0700), generates /etc/gofig/deploy_key,
 # creates /etc/gofig/identity, configures the config repo remote, and prints the
-# public key and GitHub deploy keys URL.
+# public key and GitHub deploy keys URL. SSH host keys are stored in
+# /etc/gofig/known_hosts (beside --key), isolated from ~/.ssh/known_hosts.
 sudo gofig init -u -r git@github.com:<org>/<config-repo>.git
 # Paste the printed public key into the repo's Settings → Deploy keys (read-only),
 # and add the printed host UUID under identity: in gofig.yaml.
