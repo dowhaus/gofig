@@ -114,6 +114,7 @@ type Runner struct {
 	identityPath string
 	version      string
 	update       bool
+	diff         bool
 	errOut       io.Writer
 	in           io.Reader
 	summary      Summary
@@ -136,6 +137,11 @@ func WithIdentityPath(path string) Option {
 // WithUpdate enables write operations. Without it, commands run read-only.
 func WithUpdate(update bool) Option {
 	return func(r *Runner) { r.update = update }
+}
+
+// WithDiff includes resource content diffs when reporting planned drift.
+func WithDiff(diff bool) Option {
+	return func(r *Runner) { r.diff = diff }
 }
 
 // WithInput overrides standard input used for run confirmation.
@@ -231,7 +237,7 @@ func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
 	if err != nil {
 		return err
 	}
-	r.reportPlan(changes)
+	r.reportPlan(changes, r.diff)
 	if !r.update {
 		r.summary.AddLinef("dry run: %d resource(s) would change; pass --update (-u) to apply", countDrift(changes))
 		return nil
@@ -301,7 +307,7 @@ func (r *Runner) syncRepo(ctx context.Context, opts SyncOptions) error {
 		}
 	}
 	if opts.Plan {
-		if err := r.planRef(ctx, remote); err != nil {
+		if err := r.planRef(ctx, remote, opts.Diff || r.diff); err != nil {
 			return err
 		}
 	}
@@ -336,7 +342,7 @@ func (r *Runner) syncUnborn(ctx context.Context, opts SyncOptions, headErr error
 		return fmt.Errorf("read config HEAD: %w", headErr)
 	}
 	if opts.Plan {
-		if err := r.planRef(ctx, remote); err != nil {
+		if err := r.planRef(ctx, remote, opts.Diff || r.diff); err != nil {
 			return err
 		}
 	}
@@ -351,7 +357,7 @@ func (r *Runner) syncUnborn(ctx context.Context, opts SyncOptions, headErr error
 	return nil
 }
 
-func (r *Runner) planRef(ctx context.Context, ref string) error {
+func (r *Runner) planRef(ctx context.Context, ref string, showDiff bool) error {
 	tmp, err := os.MkdirTemp("", "gofig-plan-*")
 	if err != nil {
 		return fmt.Errorf("create temp dir for upstream plan: %w", err)
@@ -364,7 +370,7 @@ func (r *Runner) planRef(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	r.reportPlan(changes)
+	r.reportPlan(changes, showDiff)
 	r.summary.AddLinef("upstream plan (%s): %d resource(s) would change", short(ref), countDrift(changes))
 	return nil
 }
@@ -574,13 +580,18 @@ func (r *Runner) engine(b *bucket.Bucket) *engine.Engine {
 	}
 }
 
-func (r *Runner) reportPlan(changes []engine.Change) {
+func (r *Runner) reportPlan(changes []engine.Change, showDiff bool) {
 	drift := 0
 	for _, change := range changes {
 		if change.Detail != "" {
 			r.summary.AddLinef("%-5s %s (%s)", change.State, change.ID, change.Detail)
 		} else {
 			r.summary.AddLinef("%-5s %s", change.State, change.ID)
+		}
+		if showDiff && change.Diff != "" {
+			for line := range strings.SplitSeq(change.Diff, "\n") {
+				r.summary.AddLine(line)
+			}
 		}
 		if change.State == "drift" {
 			drift++

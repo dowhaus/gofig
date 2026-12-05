@@ -32,7 +32,7 @@ func TestFileCheckContentDiffers(t *testing.T) {
 	if err != nil || !drift {
 		t.Fatalf("drift=%v detail=%q err=%v", drift, detail, err)
 	}
-	if detail != "content differs" {
+	if detail != path+": content differs" {
 		t.Fatalf("detail = %q", detail)
 	}
 }

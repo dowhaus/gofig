@@ -112,7 +112,7 @@ func (f *File) Check(ctx context.Context) (bool, string, error) {
 	st, err := os.Stat(f.Path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return true, "missing", nil
+			return true, f.Path + ": missing", nil
 		}
 		return false, "", err
 	}
@@ -121,10 +121,10 @@ func (f *File) Check(ctx context.Context) (bool, string, error) {
 		return false, "", err
 	}
 	if !bytes.Equal(got, f.body) {
-		return true, "content differs", nil
+		return true, f.Path + ": content differs", nil
 	}
 	if st.Mode().Perm() != want.Perm() {
-		return true, fmt.Sprintf("mode %04o -> %04o", st.Mode().Perm(), want.Perm()), nil
+		return true, fmt.Sprintf("%s: mode %04o -> %04o", f.Path, st.Mode().Perm(), want.Perm()), nil
 	}
 	return false, "", nil
 }
@@ -204,4 +204,25 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 
 func (f *File) Backup(b *bucket.Bucket, runID string) error {
 	return b.Save(f.Path, runID)
+}
+
+// Diff renders a unified diff between the current on-disk file and the desired
+// body. It returns an empty string when file contents already match.
+func (f *File) Diff(_ context.Context) (string, error) {
+	oldName := f.Path
+	got, err := os.ReadFile(f.Path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		oldName = "/dev/null"
+		got = nil
+	}
+	if bytes.Equal(got, f.body) {
+		return "", nil
+	}
+	if bytes.IndexByte(got, 0) >= 0 || bytes.IndexByte(f.body, 0) >= 0 {
+		return fmt.Sprintf("--- %s\n+++ %s\nbinary files differ", oldName, f.Path), nil
+	}
+	return unifiedDiff(oldName, f.Path, got, f.body), nil
 }

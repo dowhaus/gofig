@@ -714,3 +714,24 @@ func TestSyncWhenOnlyDirty(t *testing.T) {
 		t.Fatalf("expected a reset line:\n%s", s.text())
 	}
 }
+
+func TestRunWithDiffPrintsFileDiff(t *testing.T) {
+	upstream, target := newUpstream(t, "hello\n")
+	repo := clone(t, upstream)
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithDiff(true),
+		runner.WithSummary(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{target + ": missing", "--- /dev/null", "+++ " + target, "+hello"} {
+		if !s.has(want) {
+			t.Fatalf("missing %q in summary:\n%s", want, s.text())
+		}
+	}
+}
