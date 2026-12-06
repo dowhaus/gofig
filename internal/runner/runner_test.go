@@ -218,6 +218,22 @@ roles:
 	if !s.has("no changes needed") {
 		t.Fatalf("unexpected summary:\n%s", s.text())
 	}
+
+	// Dry run with no drift also reports "no changes needed" without suggesting --update.
+	sDry := newSummary()
+	rDry, err := runner.New(dir, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithSummary(sDry),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rDry.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !sDry.has("no changes needed") || sDry.has("pass --update") {
+		t.Fatalf("unexpected dry-run summary:\n%s", sDry.text())
+	}
 }
 
 func TestRunWithoutSummary(t *testing.T) {

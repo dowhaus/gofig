@@ -74,39 +74,69 @@ for confirmation unless `-y` / `--yes` is passed.
 
 ## Config format
 
-The private repo contains `gofig.yaml`, templates under `files/`, and
-optional systemd units under `host/`. See [examples/config-repo/](examples/config-repo/)
-for a complete example repository layout.
+The config repository uses `gofig.yaml` for repo-wide defaults, `hosts/<name>.yaml`
+for host identities, roles, and vars, `roles/<name>/role.yaml` for self-contained
+roles and their templates/files, and `secrets/` for `age`-encrypted files (inline
+`identity:`, `hosts:`, and `roles:` in `gofig.yaml` are also still supported):
+
+```text
+gofig.yaml
+hosts/
+  media-01.yaml
+roles/
+  common/
+    role.yaml
+  sshd/
+    role.yaml
+    00-gofig.conf.tmpl
+secrets/
+  app.env.age
+```
+
+`gofig.yaml` (optional `defaults:`):
 
 ```yaml
 version: 1
 defaults:
-  roles: [common]                # optional: applied to all hosts (including unmapped)
-identity:
-  <host-uuid>: media-01          # optional: written to /etc/gofig/identity at init
-hosts:
-  media-01:
-    roles: [sshd, docker, plex]  # appended to defaults.roles (deduped)
-    vars:
-      fqdn: media.example.com    # merged with / overrides defaults.vars
-      gpu: true
-      ssh_keys:
-        - "ssh-ed25519 AAAA... jabba@laptop"
+  roles: [common]                # optional: applied to all hosts
+```
+
+`hosts/media-01.yaml`:
+
+```yaml
+id: <host-uuid>                  # optional: matched against /etc/gofig/identity (fallback: hostname)
+vars:
+  fqdn: media.example.com
 roles:
-  sshd:
-    - id: sshd-dropin
-      file:
-        path: /etc/ssh/sshd_config.d/00-gofig.conf
-        source: files/sshd/00-gofig.conf.tmpl
-        mode: "0644"
-        owner: root
-        group: root
-        reload: "sshd -t && systemctl reload ssh"
+  - sshd
+  - plex:
+      vars:
+        gpu: true
+```
+
+`roles/sshd/role.yaml`:
+
+```yaml
+vars:                            # optional role defaults
+  permit_root: "no"
+resources:
+  - id: sshd-dropin
+    file:
+      path: /etc/ssh/sshd_config.d/00-gofig.conf
+      source: 00-gofig.conf.tmpl # resolves in roles/sshd/ first, then repo root (e.g. secrets/...)
+      mode: "0644"
+      owner: root
+      group: root
+      reload: "sshd -t && systemctl reload ssh"
 ```
 
 When `defaults:` is defined, unmapped hosts converge using `defaults` (`{{.Host}}`
 is the host's hostname) and mapped hosts inherit `defaults` merged with their
-host-specific `roles` and `vars`. Without `defaults:`, unmapped hosts fail fast.
+host-specific `roles` and `vars`. Without `defaults:`, unmapped hosts resolve to
+zero resources and exit cleanly.
+
+Variable precedence (lowest to highest): `role.yaml` `vars` < `defaults.vars` <
+`host.vars` < per-role `vars` under `host.roles`.
 
 `when:` accepts `role:name`, `var:key`, and their `!` negations. Templates can
 use `{{.Host}}`, `{{.Roles}}`, and `{{.Vars.key}}`.

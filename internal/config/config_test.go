@@ -247,3 +247,263 @@ roles:
 		t.Fatal("expected decrypt error when age key is missing")
 	}
 }
+
+func TestLoadDirectoryRolesAndHosts(t *testing.T) {
+	repo := t.TempDir()
+	for _, dir := range []string{"roles/common", "roles/nginx", "roles/ignored", "hosts/subdir", "secrets"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte(`version: 1
+defaults:
+  vars:
+    domain: example.com
+  roles:
+    - common:
+        vars:
+          tag: default
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "roles/common/role.yaml"), []byte(`vars:
+  tag: role-default
+  keep: yes
+resources:
+  - id: common-motd
+    file:
+      path: /etc/motd
+      source: motd.tmpl
+      mode: "0644"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "roles/common/motd.tmpl"), []byte("{{.Host}} {{.Vars.domain}} {{.Vars.tag}} {{.Vars.keep}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "roles/nginx/role.yaml"), []byte(`vars:
+  port: 80
+resources:
+  - id: nginx-conf
+    file:
+      path: /etc/nginx.conf
+      source: site.tmpl
+      mode: "0644"
+  - id: nginx-secret
+    file:
+      path: /etc/nginx.key
+      source: secrets/key.tmpl
+      mode: "0600"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "roles/nginx/site.tmpl"), []byte("port={{.Vars.port}} up={{.Vars.upstream}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "secrets/key.tmpl"), []byte("secret-for-{{.Host}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "secrets/host.tmpl"), []byte("host-only-{{.Vars.host_var}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "roles/not-a-dir.txt"), []byte("ignore"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "hosts/README.md"), []byte("ignore"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "hosts/mini-server.yaml"), []byte(`id: uuid-mini
+vars:
+  host_var: ok
+roles:
+  - common:
+      vars:
+        tag: host-override
+  - nginx:
+      vars:
+        port: 443
+        upstream: 127.0.0.1:4000
+resources:
+  - id: host-secret
+    file:
+      path: /etc/host-secret
+      source: secrets/host.tmpl
+      mode: "0600"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	idPath := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(idPath, []byte("uuid-mini\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := config.Load(repo, idPath)
+	if err != nil {
+		t.Fatalf("Load directory layout: %v", err)
+	}
+	if len(rs) != 4 {
+		t.Fatalf("got %d resources, want 4", len(rs))
+	}
+	got0 := string(rs[0].(*resource.File).Body())
+	if got0 != "mini-server example.com host-override yes\n" {
+		t.Fatalf("motd = %q", got0)
+	}
+	got1 := string(rs[1].(*resource.File).Body())
+	if got1 != "port=443 up=127.0.0.1:4000\n" {
+		t.Fatalf("nginx = %q", got1)
+	}
+	got2 := string(rs[2].(*resource.File).Body())
+	if got2 != "secret-for-mini-server\n" {
+		t.Fatalf("nginx secret = %q", got2)
+	}
+	got3 := string(rs[3].(*resource.File).Body())
+	if got3 != "host-only-ok\n" {
+		t.Fatalf("host secret = %q", got3)
+	}
+}
+
+func TestLoadDirectoryErrors(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, repo string)
+	}{
+		{
+			name: "duplicate role",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.MkdirAll(filepath.Join(repo, "roles/dup"), 0755)
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\nroles:\n  dup: []\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "roles/dup/role.yaml"), []byte("resources: []\n"), 0644)
+			},
+		},
+		{
+			name: "bad role yaml",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.MkdirAll(filepath.Join(repo, "roles/bad"), 0755)
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "roles/bad/role.yaml"), []byte("resources: [\n"), 0644)
+			},
+		},
+		{
+			name: "duplicate host",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.MkdirAll(filepath.Join(repo, "hosts"), 0755)
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\nhosts:\n  web: {}\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "hosts/web.yaml"), []byte("roles: []\n"), 0644)
+			},
+		},
+		{
+			name: "duplicate host id",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.MkdirAll(filepath.Join(repo, "hosts"), 0755)
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "hosts/a.yaml"), []byte("id: same\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "hosts/b.yml"), []byte("id: same\n"), 0644)
+			},
+		},
+		{
+			name: "bad host yaml",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.MkdirAll(filepath.Join(repo, "hosts"), 0755)
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "hosts/a.yaml"), []byte("roles: [\n"), 0644)
+			},
+		},
+		{
+			name: "empty role name",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  roles: [\"\"]\n"), 0644)
+			},
+		},
+		{
+			name: "multi-key role map",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  roles:\n    - nginx:\n      vars: {}\n"), 0644)
+			},
+		},
+		{
+			name: "invalid role key type",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  roles:\n    - \"\": {}\n"), 0644)
+			},
+		},
+		{
+			name: "invalid role vars body",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  roles:\n    - nginx: bad\n"), 0644)
+			},
+		},
+		{
+			name: "invalid role scalar decode",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  roles:\n    - !!binary \"!!!\"\n"), 0644)
+			},
+		},
+		{
+			name: "roles path is a file",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "roles"), []byte("not a dir"), 0644)
+			},
+		},
+		{
+			name: "role.yaml is a directory",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.MkdirAll(filepath.Join(repo, "roles/bad/role.yaml"), 0755)
+			},
+		},
+		{
+			name: "hosts path is a file",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.WriteFile(filepath.Join(repo, "hosts"), []byte("not a dir"), 0644)
+			},
+		},
+		{
+			name: "unreadable host file",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\n"), 0644)
+				_ = os.MkdirAll(filepath.Join(repo, "hosts"), 0755)
+				_ = os.Symlink(filepath.Join(repo, "hosts/missing-target.yaml"), filepath.Join(repo, "hosts/broken.yaml"))
+			},
+		},
+		{
+			name: "absolute source path",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  resources:\n    - id: abs\n      file:\n        path: /etc/x\n        source: /etc/passwd\n"), 0644)
+			},
+		},
+		{
+			name: "host resource error",
+			setup: func(t *testing.T, repo string) {
+				t.Helper()
+				_ = os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte("version: 1\ndefaults:\n  resources:\n    - id: bad\n      when: bogus\n      file:\n        path: /etc/x\n        content: hi\n"), 0644)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			tc.setup(t, repo)
+			if _, err := config.Load(repo, filepath.Join(t.TempDir(), "missing")); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}

@@ -73,9 +73,12 @@ func TestLoadBadYAML(t *testing.T) {
 }
 
 func TestLoadUnknownIdentity(t *testing.T) {
-	_, err := loadSpec(t, "version: 1\nidentity: {}\nhosts: {}\n")
-	if err == nil || !strings.Contains(err.Error(), "no profile") {
+	rs, err := loadSpec(t, "version: 1\nidentity: {}\nhosts: {}\n")
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rs) != 0 {
+		t.Fatalf("got %d resources, want 0", len(rs))
 	}
 }
 

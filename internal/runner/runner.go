@@ -250,12 +250,12 @@ func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
 		return err
 	}
 	r.reportPlan(changes, r.diff)
-	if !r.update {
-		r.summary.AddLinef("dry run: %d resource(s) would change; pass --update (-u) to apply", countDrift(changes))
-		return nil
-	}
 	if !engine.HasDrift(changes) {
 		r.summary.AddLine("no changes needed")
+		return nil
+	}
+	if !r.update {
+		r.summary.AddLinef("dry run: %d resource(s) would change; pass --update (-u) to apply", countDrift(changes))
 		return nil
 	}
 	if !assumeYes {
