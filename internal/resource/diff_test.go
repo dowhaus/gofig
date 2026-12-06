@@ -165,8 +165,8 @@ func TestFileSensitiveAndDecryptValidation(t *testing.T) {
 		t.Fatalf("sensitive backup: %v", err)
 	}
 	entries, err := b.List()
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("sensitive file should not be bucketed: entries=%v err=%v", entries, err)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("sensitive file should still be bucketed: entries=%v err=%v", entries, err)
 	}
 
 	badDecrypt := &resource.File{Path: path, Source: "a.age", Decrypt: "gpg"}

@@ -48,7 +48,7 @@ type File struct {
 	Group     string `yaml:"group"`
 	Reload    string `yaml:"reload"`    // shell command, only when changed
 	Decrypt   string `yaml:"decrypt"`   // optional: "age"
-	Sensitive bool   `yaml:"sensitive"` // redact diffs and skip filebucket backup
+	Sensitive bool   `yaml:"sensitive"` // redact diffs (still backed up to the root-only filebucket)
 
 	// FS overrides atomic temp-file operations; nil uses the OS filesystem.
 	FS FileFS `yaml:"-"`
@@ -213,9 +213,6 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 }
 
 func (f *File) Backup(b *bucket.Bucket, runID string) error {
-	if f.Sensitive {
-		return nil
-	}
 	return b.Save(f.Path, runID)
 }
 

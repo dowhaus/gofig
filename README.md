@@ -134,9 +134,12 @@ Reference the encrypted file in `gofig.yaml` with `decrypt: age`:
     group: root
 ```
 
-Resources with `decrypt: age` (or `sensitive: true`) are decrypted in memory
-without template expansion, redact diffs in `--diff` / `--verbose`, and are
-never copied into `/var/lib/gofig/bucket`.
+`decrypt: age` files are decrypted in memory and are not run through templates.
+They are treated as `sensitive: true`, which you can also set on any other file.
+Sensitive files show a redacted diff with `--diff` / `--verbose`. Before
+overwriting one, gofig still backs up the previous version to
+`/var/lib/gofig/bucket`, which is root-only (`0700`, entries `0600`), the same
+protection the live file has, so `gofig revert` works for secrets too.
 
 ## Filebucket
 
