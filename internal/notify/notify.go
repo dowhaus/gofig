@@ -67,11 +67,11 @@ func NewFromEnv(getenv func(string) string) apprun.SummaryMailer {
 	if user, pass := getenv("GOFIG_SMTP_USER"), getenv("GOFIG_SMTP_PASSWORD"); user != "" {
 		opts = append(opts, apprun.WithSMTPAuth(user, pass))
 	}
-	tlsVal := strings.ToLower(strings.TrimSpace(getenv("GOFIG_SMTP_TLS")))
-	if tlsVal == "false" || tlsVal == "0" || tlsVal == "no" {
-		opts = append(opts, apprun.WithSMTPTLS(false))
-	} else {
+	switch strings.ToLower(strings.TrimSpace(getenv("GOFIG_SMTP_TLS"))) {
+	case "true", "1", "yes":
 		opts = append(opts, apprun.WithSMTPTLS(true))
+	case "false", "0", "no":
+		opts = append(opts, apprun.WithSMTPTLS(false))
 	}
 	return ChangesOrErrorsOnly(apprun.NewSMTPMailer(host, from, to, opts...))
 }

@@ -75,8 +75,13 @@ func TestNewFromEnv(t *testing.T) {
 		t.Fatal("expected non-nil mailer when configured")
 	}
 
+	env["GOFIG_SMTP_TLS"] = "true"
+	if m := notify.NewFromEnv(func(k string) string { return env[k] }); m == nil {
+		t.Fatal("expected non-nil mailer with implicit TLS")
+	}
+
 	env["GOFIG_SMTP_TLS"] = ""
 	if m := notify.NewFromEnv(func(k string) string { return env[k] }); m == nil {
-		t.Fatal("expected non-nil mailer with default TLS")
+		t.Fatal("expected non-nil mailer with default STARTTLS")
 	}
 }
