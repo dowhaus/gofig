@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/dowhaus/gofig/compare/v0.5.0...v0.6.0) (2026-12-06)
+
+
+### Features
+
+* **config:** support roles/ and hosts/ directory layout and no-op unmatched hosts ([#19](https://github.com/dowhaus/gofig/issues/19)) ([2b6e710](https://github.com/dowhaus/gofig/commit/2b6e7100faf81f2a33f29efb7a0feea66df4836e))
+
 ## [0.5.0](https://github.com/dowhaus/gofig/compare/v0.4.0...v0.5.0) (2026-12-06)
 
 
