@@ -2,8 +2,11 @@
 package main
 
 import (
+	"os"
+
 	"github.com/dowhaus/apprun"
 	"github.com/dowhaus/gofig/internal/cmd"
+	"github.com/dowhaus/gofig/internal/notify"
 )
 
 func main() {
@@ -12,6 +15,7 @@ func main() {
 		"gofig",
 		"Declarative, idempotent configuration management",
 		apprun.WithAutoDotEnv(true),
+		apprun.WithSummaryMailer(notify.NewFromEnv(os.Getenv)),
 	)
 	gofig.Run()
 }
