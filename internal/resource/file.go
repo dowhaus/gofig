@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -115,6 +116,7 @@ func (f *File) Validate() error {
 }
 
 func (f *File) Check(ctx context.Context) (bool, string, error) {
+	slog.Debug("checking file", "path", f.Path)
 	want, err := f.mode()
 	if err != nil {
 		return false, "", err
@@ -180,6 +182,7 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 	if err := fsys.Rename(tmpName, f.Path); err != nil {
 		return false, err
 	}
+	slog.Debug("wrote file", "path", f.Path, "mode", fmt.Sprintf("%04o", mode.Perm()))
 
 	if f.Owner != "" || f.Group != "" {
 		uid, gid := -1, -1
@@ -203,6 +206,7 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 	}
 
 	if f.Reload != "" {
+		slog.Debug("running reload command", "path", f.Path, "reload", f.Reload)
 		cmd := exec.CommandContext(ctx, "sh", "-c", f.Reload) //nolint:gosec // reload command is declared in managed config
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return true, fmt.Errorf("reload failed for %s: %w: %s",

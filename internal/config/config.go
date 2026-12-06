@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -134,6 +135,7 @@ func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, er
 			opt(&cfg)
 		}
 	}
+	slog.Debug("loading config", "repo_dir", repoDir, "identity_path", identityPath)
 	raw, err := os.ReadFile(filepath.Join(repoDir, "gofig.yaml")) //nolint:gosec // repoDir is the configured gofig repo
 	if err != nil {
 		return nil, err
@@ -184,6 +186,7 @@ func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, er
 		return nil, fmt.Errorf("host %s: %w", profile, err)
 	}
 	out = append(out, hostOut...)
+	slog.Debug("loaded config", "host", profile, "roles", roleNames, "resources", len(out))
 	return out, nil
 }
 
@@ -239,6 +242,7 @@ func loadRoles(repoDir string, inline map[string][]Def) (map[string]roleSpec, er
 		if err := yaml.Unmarshal(raw, &rd); err != nil {
 			return nil, fmt.Errorf("parse roles/%s/role.yaml: %w", name, err)
 		}
+		slog.Debug("loaded role", "role", name, "resources", len(rd.Resources))
 		out[name] = roleSpec{dir: roleDir, vars: rd.Vars, resources: rd.Resources}
 	}
 	return out, nil
@@ -279,6 +283,7 @@ func loadHosts(repoDir string, spec *Spec) error {
 		if err := yaml.Unmarshal(raw, &h); err != nil {
 			return fmt.Errorf("parse hosts/%s: %w", entry.Name(), err)
 		}
+		slog.Debug("loaded host", "host", name, "id", h.ID, "roles", len(h.Roles))
 		spec.Hosts[name] = h
 		if h.ID != "" {
 			if prev, exists := spec.Identity[h.ID]; exists {
@@ -295,6 +300,7 @@ func loadHosts(repoDir string, spec *Spec) error {
 // exists. If defaults is defined, unmapped hosts receive defaults directly and
 // mapped hosts inherit defaults merged with their host-specific roles and vars.
 func resolveHost(spec Spec, identityPath string, hostname func() (string, error)) (string, Host, error) {
+	slog.Debug("checking host identity", "identity_path", identityPath)
 	id := ""
 	fromIdentity := false
 	if raw, err := os.ReadFile(identityPath); err == nil { //nolint:gosec // identityPath is configured by caller
@@ -315,9 +321,11 @@ func resolveHost(spec Spec, identityPath string, hostname func() (string, error)
 		if !ok {
 			return "", Host{}, fmt.Errorf("host profile %q has no entry in hosts", profile)
 		}
+		slog.Debug("resolved host profile by identity", "id", id, "profile", profile)
 		return profile, mergeHost(spec.Defaults, host), nil
 	}
 	if host, ok := spec.Hosts[id]; ok {
+		slog.Debug("resolved host profile by name", "profile", id)
 		return id, mergeHost(spec.Defaults, host), nil
 	}
 	hostName := id
@@ -327,8 +335,10 @@ func resolveHost(spec Spec, identityPath string, hostname func() (string, error)
 		}
 	}
 	if spec.Defaults != nil {
+		slog.Debug("resolved host using defaults", "host", hostName)
 		return hostName, mergeHost(spec.Defaults, Host{}), nil
 	}
+	slog.Debug("no host profile or defaults matched", "host", hostName)
 	return hostName, Host{}, nil
 }
 
@@ -462,6 +472,7 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 				return nil, err
 			}
 			if def.File.Decrypt == "age" {
+				slog.Debug("decrypting age secret", "id", def.ID, "source", path)
 				def.File.Sensitive = true
 				plain, err := secret.Decrypt(raw, ageKeyPath)
 				if err != nil {
@@ -469,6 +480,7 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 				}
 				def.File.SetContent(plain)
 			} else {
+				slog.Debug("rendering template", "id", def.ID, "source", path)
 				tmpl, err := template.New(filepath.Base(path)).Option("missingkey=error").Parse(string(raw))
 				if err != nil {
 					return nil, fmt.Errorf("template %s: %w", path, err)

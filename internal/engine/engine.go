@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -47,6 +48,7 @@ func ordered(rs []resource.Resource) []resource.Resource {
 func (e *Engine) Plan(ctx context.Context, rs []resource.Resource) ([]Change, error) {
 	var changes []Change
 	for _, r := range ordered(rs) {
+		slog.Debug("checking resource", "id", r.ID(), "phase", r.Phase().String())
 		if err := r.Validate(); err != nil {
 			return nil, err
 		}
@@ -65,6 +67,7 @@ func (e *Engine) Plan(ctx context.Context, rs []resource.Resource) ([]Change, er
 				}
 			}
 		}
+		slog.Debug("checked resource", "id", r.ID(), "state", state, "detail", detail)
 		changes = append(changes, Change{
 			ID: r.ID(), Phase: r.Phase().String(), State: state, Detail: detail, Diff: diff,
 		})
@@ -108,14 +111,17 @@ func (e *Engine) Apply(ctx context.Context, rs []resource.Resource, changes []Ch
 			continue
 		}
 		if b, ok := r.(resource.Backupper); ok && e.Bucket != nil {
+			slog.Debug("backing up resource", "id", r.ID(), "run_id", runID)
 			if err := b.Backup(e.Bucket, runID); err != nil {
 				return nil, fmt.Errorf("%s: backup: %w", r.ID(), err)
 			}
 		}
+		slog.Debug("applying resource", "id", r.ID())
 		changed, err := r.Apply(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", r.ID(), err)
 		}
+		slog.Debug("applied resource", "id", r.ID(), "changed", changed)
 		results = append(results, Result{ID: r.ID(), Changed: changed})
 	}
 	return results, nil

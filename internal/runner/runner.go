@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,6 +243,7 @@ func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error)
 // Run plans drift against the local config directory and applies it when update
 // mode is enabled. It never touches git or the network.
 func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
+	slog.Debug("starting run", "config_dir", r.configDir, "update", r.update)
 	if _, err := os.Stat(r.configDir); err != nil {
 		return fmt.Errorf("config repo %s is unavailable; run `gofig init -u -r <repo>`: %w", r.configDir, err)
 	}
@@ -249,6 +251,7 @@ func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
 	if err != nil {
 		return err
 	}
+	slog.Debug("plan complete", "resources", len(rs), "drift", countDrift(changes))
 	r.reportPlan(changes, r.diff)
 	if !engine.HasDrift(changes) {
 		r.summary.AddLine("no changes needed")
@@ -292,6 +295,7 @@ func (r *Runner) Sync(ctx context.Context, opts SyncOptions) error {
 }
 
 func (r *Runner) syncRepo(ctx context.Context, opts SyncOptions) error {
+	slog.Debug("syncing config repo", "config_dir", r.configDir, "update", r.update)
 	if _, err := os.Stat(r.configDir); err != nil {
 		return fmt.Errorf("config repo %s is unavailable; run `gofig init -u -r <repo>`: %w", r.configDir, err)
 	}
@@ -310,6 +314,7 @@ func (r *Runner) syncRepo(ctx context.Context, opts SyncOptions) error {
 	if err != nil {
 		return fmt.Errorf("read config status: %w", err)
 	}
+	slog.Debug("checked repo sync state", "local", short(local), "remote", short(remote), "dirty", dirty)
 	if opts.Diff && (local != remote || dirty) {
 		diff, err := r.git.Diff(ctx, r.configDir, r.keyPath, remote)
 		if err != nil {
