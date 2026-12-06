@@ -97,7 +97,7 @@ func (e *Exec) Check(ctx context.Context) (bool, string, error) {
 }
 
 func (e *Exec) Apply(ctx context.Context) (bool, error) {
-	slog.Debug("running exec", "id", e.ID(), "command", e.Command)
+	slog.Info("running exec", "id", e.ID(), "command", e.Command)
 	out, err := exec.CommandContext(ctx, "sh", "-c", e.Command).CombinedOutput() //nolint:gosec // exec command is declared in managed config
 	if err != nil {
 		return false, fmt.Errorf("exec %s failed: %w: %s",

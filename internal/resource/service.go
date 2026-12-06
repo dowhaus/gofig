@@ -75,7 +75,7 @@ func (s *Service) Check(ctx context.Context) (bool, string, error) {
 }
 
 func (s *Service) Apply(ctx context.Context) (bool, error) {
-	slog.Debug("enabling service", "name", s.Name)
+	slog.Info("enabling service", "name", s.Name)
 	out, err := s.command(ctx, "enable", "--now", s.Name)
 	if err != nil {
 		return false, fmt.Errorf("enable %s failed: %w: %s",
