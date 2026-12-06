@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/dowhaus/gofig/compare/v0.6.0...v0.7.0) (2026-12-06)
+
+
+### Features
+
+* **log:** log apply progress at slog.Info level ([#21](https://github.com/dowhaus/gofig/issues/21)) ([e073df8](https://github.com/dowhaus/gofig/commit/e073df8fdc8a77609b0dad6a4e9dd1d012dd9ff4))
+
 ## [0.6.0](https://github.com/dowhaus/gofig/compare/v0.5.0...v0.6.0) (2026-12-06)
 
 
