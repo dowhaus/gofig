@@ -107,6 +107,11 @@ func TestEnsureKeyErrors(t *testing.T) {
 		t.Fatal("expected write error")
 	}
 
+	// MkdirAll error (read-only parent prevents creating a missing subdir).
+	if _, _, err := secret.EnsureKey(filepath.Join(roDir, "sub", "age.key")); err == nil {
+		t.Fatal("expected mkdir error under read-only dir")
+	}
+
 	// Existing path is a directory (ReadFile fails).
 	if _, _, err := secret.EnsureKey(t.TempDir()); err == nil {
 		t.Fatal("expected read error for directory")
@@ -128,6 +133,21 @@ func TestEnsureKeyErrors(t *testing.T) {
 	}
 	if _, _, err := secret.EnsureKey(emptyKey); err == nil {
 		t.Fatal("expected no-identity error")
+	}
+}
+
+func TestEnsureKeyReadsLegacyX25519Identity(t *testing.T) {
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // verifies pre-hybrid keys stay readable
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "age.key")
+	if err := os.WriteFile(keyPath, []byte("# legacy\n"+id.String()+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pub, created, err := secret.EnsureKey(keyPath)
+	if err != nil || created || pub != id.Recipient().String() {
+		t.Fatalf("pub=%q created=%v err=%v", pub, created, err)
 	}
 }
 

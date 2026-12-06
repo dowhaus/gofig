@@ -775,3 +775,38 @@ func TestRunInteractivePrintsPlanBeforeConfirmPrompt(t *testing.T) {
 		t.Fatalf("prompt preview should omit clean resources:\n%s", got)
 	}
 }
+
+func TestInitWithAgeKeyPathOverrideAndError(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	ageKey := filepath.Join(base, "custom", "age.key")
+	s := newSummary()
+	r, err := runner.New(filepath.Join(base, "cfg"), filepath.Join(base, "bucket"), "",
+		runner.WithAgeKeyPath(ageKey),
+		runner.WithGit(&fakeGit{}),
+		runner.WithUpdate(true),
+		runner.WithSummary(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(ctx, "git@example.com:org/cfg.git"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ageKey); err != nil {
+		t.Fatalf("custom age key not created: %v", err)
+	}
+	if !s.has("age public key: age1") {
+		t.Fatalf("missing age public key line:\n%s", s.text())
+	}
+
+	rBad, err := runner.New(filepath.Join(base, "cfg2"), filepath.Join(base, "bucket"), "",
+		runner.WithAgeKeyPath("/dev/null/age.key"),
+		runner.WithGit(&fakeGit{}),
+		runner.WithUpdate(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rBad.Init(ctx, "git@example.com:org/cfg.git"); err == nil {
+		t.Fatal("expected age key error")
+	}
+}

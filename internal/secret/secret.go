@@ -85,21 +85,14 @@ func readPublicKey(path string) (string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		ids, err := age.ParseIdentities(strings.NewReader(line))
+		if id, err := age.ParseHybridIdentity(line); err == nil {
+			return id.Recipient().String(), nil
+		}
+		id, err := age.ParseX25519Identity(line)
 		if err != nil {
 			return "", fmt.Errorf("parse age key %s: %w", path, err)
 		}
-		if len(ids) == 0 {
-			return "", fmt.Errorf("no age identity found in %s", path)
-		}
-		switch id := ids[0].(type) {
-		case *age.HybridIdentity:
-			return id.Recipient().String(), nil
-		case *age.X25519Identity:
-			return id.Recipient().String(), nil
-		default:
-			return "", fmt.Errorf("unsupported age identity type %T in %s", id, path)
-		}
+		return id.Recipient().String(), nil
 	}
 	return "", fmt.Errorf("no age identity found in %s", path)
 }
