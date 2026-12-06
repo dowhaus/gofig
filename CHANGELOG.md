@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/dowhaus/gofig/compare/v0.4.0...v0.5.0) (2026-12-06)
+
+
+### Features
+
+* **secrets:** add age key generation and encrypted file support ([#17](https://github.com/dowhaus/gofig/issues/17)) ([6b0255c](https://github.com/dowhaus/gofig/commit/6b0255c58ba9da16f66c1b85f98d83e116154891))
+
+
+### Bug Fixes
+
+* **run:** print drifted resources before interactive confirmation prompt ([#16](https://github.com/dowhaus/gofig/issues/16)) ([d0fe384](https://github.com/dowhaus/gofig/commit/d0fe3843bc7131e626e0278bd4356dd9c92cd5f0))
+
 ## [0.4.0](https://github.com/dowhaus/gofig/compare/v0.3.0...v0.4.0) (2026-12-05)
 
 
