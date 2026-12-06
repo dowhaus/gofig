@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -64,6 +65,7 @@ func conditionExit(ctx context.Context, script string) (bool, error) {
 }
 
 func (e *Exec) Check(ctx context.Context) (bool, string, error) {
+	slog.Debug("checking exec", "id", e.ID())
 	if e.Creates != "" {
 		_, err := os.Stat(e.Creates)
 		if err == nil {
@@ -95,6 +97,7 @@ func (e *Exec) Check(ctx context.Context) (bool, string, error) {
 }
 
 func (e *Exec) Apply(ctx context.Context) (bool, error) {
+	slog.Debug("running exec", "id", e.ID(), "command", e.Command)
 	out, err := exec.CommandContext(ctx, "sh", "-c", e.Command).CombinedOutput() //nolint:gosec // exec command is declared in managed config
 	if err != nil {
 		return false, fmt.Errorf("exec %s failed: %w: %s",
