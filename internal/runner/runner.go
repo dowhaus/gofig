@@ -246,6 +246,9 @@ func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
 		r.summary.AddLine("no changes needed")
 		return nil
 	}
+	if !assumeYes {
+		r.writePlanPreview(changes)
+	}
 	results, err := r.apply(ctx, rs, changes, assumeYes)
 	if err != nil {
 		return err
@@ -580,14 +583,29 @@ func (r *Runner) engine(b *bucket.Bucket) *engine.Engine {
 	}
 }
 
+func formatChange(change engine.Change) string {
+	if change.Detail != "" {
+		return fmt.Sprintf("%-5s %s (%s)", change.State, change.ID, change.Detail)
+	}
+	return fmt.Sprintf("%-5s %s", change.State, change.ID)
+}
+
+func (r *Runner) writePlanPreview(changes []engine.Change) {
+	for _, change := range changes {
+		if change.State != "drift" {
+			continue
+		}
+		fmt.Fprintln(r.errOut, formatChange(change))
+		if r.diff && change.Diff != "" {
+			fmt.Fprintln(r.errOut, change.Diff)
+		}
+	}
+}
+
 func (r *Runner) reportPlan(changes []engine.Change, showDiff bool) {
 	drift := 0
 	for _, change := range changes {
-		if change.Detail != "" {
-			r.summary.AddLinef("%-5s %s (%s)", change.State, change.ID, change.Detail)
-		} else {
-			r.summary.AddLinef("%-5s %s", change.State, change.ID)
-		}
+		r.summary.AddLine(formatChange(change))
 		if showDiff && change.Diff != "" {
 			for line := range strings.SplitSeq(change.Diff, "\n") {
 				r.summary.AddLine(line)

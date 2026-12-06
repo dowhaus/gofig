@@ -735,3 +735,43 @@ func TestRunWithDiffPrintsFileDiff(t *testing.T) {
 		}
 	}
 }
+
+func TestRunInteractivePrintsPlanBeforeConfirmPrompt(t *testing.T) {
+	dir := t.TempDir()
+	clean := filepath.Join(dir, "clean")
+	drifted := filepath.Join(dir, "drifted")
+	if err := os.WriteFile(clean, []byte("ok\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	spec := "version: 1\nidentity:\n  host-1: host\nhosts:\n  host:\n    roles: [test]\nroles:\n  test:\n" +
+		"    - id: clean\n      file:\n        path: " + filepath.ToSlash(clean) + "\n        content: \"ok\\n\"\n        mode: \"0644\"\n" +
+		"    - id: drifted\n      file:\n        path: " + filepath.ToSlash(drifted) + "\n        content: \"new\\n\"\n        mode: \"0644\"\n"
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var errBuf strings.Builder
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithUpdate(true),
+		runner.WithDiff(true),
+		runner.WithInput(strings.NewReader("n\n")),
+		runner.WithErrorOutput(&errBuf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err == nil {
+		t.Fatal("expected abort error")
+	}
+	got := errBuf.String()
+	driftIdx := strings.Index(got, "drift drifted ("+drifted+": missing)")
+	diffIdx := strings.Index(got, "+new")
+	promptIdx := strings.Index(got, "Apply these changes? [y/N]")
+	if driftIdx < 0 || diffIdx < driftIdx || promptIdx < diffIdx {
+		t.Fatalf("expected drift and diff before prompt, got:\n%s", got)
+	}
+	if strings.Contains(got, "ok    clean") {
+		t.Fatalf("prompt preview should omit clean resources:\n%s", got)
+	}
+}
