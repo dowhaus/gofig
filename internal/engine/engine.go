@@ -116,12 +116,12 @@ func (e *Engine) Apply(ctx context.Context, rs []resource.Resource, changes []Ch
 				return nil, fmt.Errorf("%s: backup: %w", r.ID(), err)
 			}
 		}
-		slog.Debug("applying resource", "id", r.ID())
+		slog.Info("applying resource", "id", r.ID())
 		changed, err := r.Apply(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", r.ID(), err)
 		}
-		slog.Debug("applied resource", "id", r.ID(), "changed", changed)
+		slog.Info("applied resource", "id", r.ID(), "changed", changed)
 		results = append(results, Result{ID: r.ID(), Changed: changed})
 	}
 	return results, nil
