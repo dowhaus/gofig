@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/dowhaus/gofig/compare/v0.7.0...v0.8.0) (2026-12-06)
+
+
+### Features
+
+* **notify:** send apprun summary emails only on changes or errors ([#23](https://github.com/dowhaus/gofig/issues/23)) ([7bb94ff](https://github.com/dowhaus/gofig/commit/7bb94fffffa5b27aa6f89b24003b10ca82651c53))
+
 ## [0.7.0](https://github.com/dowhaus/gofig/compare/v0.6.0...v0.7.0) (2026-12-06)
 
 
