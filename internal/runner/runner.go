@@ -18,6 +18,7 @@ import (
 	"github.com/dowhaus/gofig/internal/git"
 	"github.com/dowhaus/gofig/internal/identity"
 	"github.com/dowhaus/gofig/internal/resource"
+	"github.com/dowhaus/gofig/internal/secret"
 	"github.com/dowhaus/gofig/internal/upgrade"
 )
 
@@ -112,6 +113,7 @@ type Runner struct {
 	bucket       *bucket.Bucket
 	keyPath      string
 	identityPath string
+	ageKeyPath   string
 	version      string
 	update       bool
 	diff         bool
@@ -130,6 +132,15 @@ func WithIdentityPath(path string) Option {
 	return func(r *Runner) {
 		if path != "" {
 			r.identityPath = path
+		}
+	}
+}
+
+// WithAgeKeyPath overrides the host age identity file path used for decrypting secrets.
+func WithAgeKeyPath(path string) Option {
+	return func(r *Runner) {
+		if path != "" {
+			r.ageKeyPath = path
 		}
 	}
 }
@@ -213,6 +224,7 @@ func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error)
 		bucket:       b,
 		keyPath:      keyPath,
 		identityPath: identity.Path(configDir),
+		ageKeyPath:   secret.KeyPath(configDir),
 		errOut:       os.Stderr,
 		in:           os.Stdin,
 		summary:      noopSummary{},
@@ -380,8 +392,8 @@ func (r *Runner) planRef(ctx context.Context, ref string, showDiff bool) error {
 
 // Init prepares the host for gofig when update mode is enabled. Init never
 // clones or contacts the network: it initializes (or updates) the git remote,
-// ensures the host identity, generates the deploy keypair if missing (or
-// reuses the existing one when keyPath is set), and prints next steps so
+// ensures the host identity, generates the deploy and age keypairs if missing
+// (or reuses existing keys), and prints next steps so
 // `gofig sync -u` performs the initial fetch and checkout.
 func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	if repoURL == "" {
@@ -407,6 +419,7 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 		}
 		r.summary.AddLinef("would initialize %s with remote %s", r.configDir, repoURL)
 		r.summary.AddLinef("would ensure host identity at %s", r.identityPath)
+		r.summary.AddLinef("would ensure age key at %s", r.ageKeyPath)
 		return nil
 	}
 	if err := r.git.InitRemote(ctx, repoURL, r.configDir); err != nil {
@@ -421,6 +434,13 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	hostID, err := readTrimmed(r.identityPath)
 	if err != nil {
 		return err
+	}
+	agePub, ageCreated, err := secret.EnsureKey(r.ageKeyPath)
+	if err != nil {
+		return fmt.Errorf("ensure age key: %w", err)
+	}
+	if ageCreated {
+		r.summary.AddLinef("created age key at %s", r.ageKeyPath)
 	}
 	if r.keyPath != "" {
 		var pub string
@@ -438,6 +458,7 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 			r.summary.AddLinef("using existing deploy key at %s", r.keyPath)
 		}
 		r.summary.AddLinef("host identity: %s (%s)", hostID, r.identityPath)
+		r.summary.AddLinef("age public key: %s (%s)", agePub, r.ageKeyPath)
 		r.summary.AddLinef("initialized config repo at %s -> %s", r.configDir, repoURL)
 		if keysURL := deployKeysURL(repoURL); keysURL != "" {
 			r.summary.AddLinef("add this read-only deploy key at %s:", keysURL)
@@ -450,6 +471,7 @@ func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	}
 	r.summary.AddLinef("initialized config repo at %s -> %s", r.configDir, repoURL)
 	r.summary.AddLinef("host identity: %s (%s)", hostID, r.identityPath)
+	r.summary.AddLinef("age public key: %s (%s)", agePub, r.ageKeyPath)
 	r.summary.AddLine("then run: gofig sync -u")
 	return nil
 }
@@ -556,7 +578,7 @@ func (r *Runner) GC(maxAge time.Duration, keep int) (int, error) {
 }
 
 func (r *Runner) planDir(ctx context.Context, dir string) ([]resource.Resource, []engine.Change, error) {
-	rs, err := config.Load(dir, r.identityPath)
+	rs, err := config.Load(dir, r.identityPath, config.WithAgeKeyPath(r.ageKeyPath))
 	if err != nil {
 		return nil, nil, err
 	}

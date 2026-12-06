@@ -362,11 +362,21 @@ func TestInitGeneratesKeyAndBootstrapsSyncAndRun(t *testing.T) {
 	if err := r.Init(ctx, upstream); err != nil {
 		t.Fatal(err)
 	}
-	if !initSum.has("created deploy key") || !initSum.has("ssh-ed25519 ") || !initSum.has("then run: gofig sync -u") {
+	if !initSum.has("created deploy key") || !initSum.has("ssh-ed25519 ") ||
+		!initSum.has("created age key") || !initSum.has("age public key: age1") ||
+		!initSum.has("then run: gofig sync -u") {
 		t.Fatalf("unexpected init summary:\n%s", initSum.text())
 	}
 	if _, err := os.Stat(keyPath); err != nil {
 		t.Fatalf("deploy key not created: %v", err)
+	}
+	ageKeyPath := filepath.Join(gofigDir, "age.key")
+	ageStat, err := os.Stat(ageKeyPath)
+	if err != nil {
+		t.Fatalf("age key not created: %v", err)
+	}
+	if ageStat.Mode().Perm() != 0600 {
+		t.Fatalf("age key mode = %v, want 0600", ageStat.Mode().Perm())
 	}
 
 	// Re-running init (dry-run and update) is idempotent and reuses the existing key.

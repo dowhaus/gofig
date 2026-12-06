@@ -1,13 +1,16 @@
 package config_test
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/dowhaus/gofig/internal/config"
 	"github.com/dowhaus/gofig/internal/resource"
+	"github.com/dowhaus/gofig/internal/secret"
 )
 
 func TestLoadResolvesIdentityWhenAndTemplate(t *testing.T) {
@@ -176,5 +179,71 @@ roles:
 	}
 	if rs[1].ID() != "extra-exec" {
 		t.Fatalf("second resource is %q, want extra-exec", rs[1].ID())
+	}
+}
+
+func TestLoadDecryptsAgeSecretFile(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "config")
+	if err := os.MkdirAll(filepath.Join(repo, "secrets"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(base, "custom-age.key")
+	pub, _, err := secret.EnsureKey(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recip, err := age.ParseHybridRecipient(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ct bytes.Buffer
+	w, err := age.Encrypt(&ct, recip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("SECRET={{keep-literal}}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "secrets/app.env.age"), ct.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	spec := `version: 1
+defaults:
+  roles: [secrets]
+roles:
+  secrets:
+    - id: app-env
+      file:
+        path: /etc/app/secret.env
+        source: secrets/app.env.age
+        decrypt: age
+        mode: "0600"
+`
+	if err := os.WriteFile(filepath.Join(repo, "gofig.yaml"), []byte(spec), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	rs, err := config.Load(repo, filepath.Join(base, "missing-id"), config.WithAgeKeyPath(keyPath))
+	if err != nil {
+		t.Fatalf("Load age secret: %v", err)
+	}
+	if len(rs) != 1 {
+		t.Fatalf("got %d resources, want 1", len(rs))
+	}
+	f, ok := rs[0].(*resource.File)
+	if !ok {
+		t.Fatalf("resource is %T", rs[0])
+	}
+	if !f.Sensitive || string(f.Body()) != "SECRET={{keep-literal}}\n" {
+		t.Fatalf("sensitive=%v body=%q", f.Sensitive, f.Body())
+	}
+
+	// Missing age key returns a decrypt error.
+	if _, err := config.Load(repo, filepath.Join(base, "missing-id"), config.WithAgeKeyPath(filepath.Join(base, "nope.key"))); err == nil {
+		t.Fatal("expected decrypt error when age key is missing")
 	}
 }
