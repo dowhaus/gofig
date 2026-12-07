@@ -1,6 +1,9 @@
 package notify_test
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dowhaus/gofig/internal/notify"
@@ -83,5 +86,47 @@ func TestNewFromEnv(t *testing.T) {
 	env["GOFIG_SMTP_TLS"] = ""
 	if m := notify.NewFromEnv(func(k string) string { return env[k] }); m == nil {
 		t.Fatal("expected non-nil mailer with default STARTTLS")
+	}
+}
+
+func TestLoadEnvFileFromArgs(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, "smtp.env")
+	content := "# comment\n\nnoequals\nexport GOFIG_SMTP_HOST=\"smtp.example.com\"\nGOFIG_SMTP_TO='ops@example.com'\n"
+	if err := os.WriteFile(envPath, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]string{}
+	setenv := func(k, v string) error {
+		got[k] = v
+		return nil
+	}
+	getenv := func(k string) string { return got[k] }
+
+	if err := notify.LoadEnvFileFromArgs([]string{"run", "--env-file", envPath, "--", "--env-file", "ignored"}, setenv, getenv); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got["GOFIG_SMTP_HOST"] != "smtp.example.com" || got["GOFIG_SMTP_TO"] != "ops@example.com" || got["GOFIG_SUMMARY_EMAIL_TO"] != "ops@example.com" {
+		t.Fatalf("unexpected env map: %+v", got)
+	}
+
+	got = map[string]string{}
+	if err := notify.LoadEnvFileFromArgs([]string{"run", "--env-file=" + envPath}, setenv, getenv); err != nil {
+		t.Fatalf("unexpected error with = syntax: %v", err)
+	}
+
+	if err := notify.LoadEnvFileFromArgs(nil, setenv, func(string) string { return "" }); err != nil {
+		t.Fatalf("unexpected error with no args: %v", err)
+	}
+	if err := notify.LoadEnvFileFromArgs([]string{"--env-file"}, setenv, getenv); err == nil {
+		t.Fatal("expected error for missing --env-file path")
+	}
+	if err := notify.LoadEnvFileFromArgs([]string{"--env-file", filepath.Join(dir, "missing.env")}, setenv, getenv); err == nil {
+		t.Fatal("expected error for nonexistent env file")
+	}
+	failSet := func(string, string) error { return errors.New("boom") }
+	if err := notify.LoadEnvFileFromArgs([]string{"--env-file", envPath}, failSet, getenv); err == nil {
+		t.Fatal("expected setenv error to propagate")
 	}
 }
