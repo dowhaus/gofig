@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -123,6 +124,8 @@ type Runner struct {
 	summary      Summary
 	git          Git
 	updater      Updater
+	lookPath     func(string) (string, error)
+	runCmd       func(context.Context, string, ...string) error
 }
 
 // Option configures a Runner.
@@ -210,6 +213,24 @@ func WithVersion(version string) Option {
 	}
 }
 
+// WithLookPath overrides exec.LookPath used by Init prerequisite checks.
+func WithLookPath(fn func(string) (string, error)) Option {
+	return func(r *Runner) {
+		if fn != nil {
+			r.lookPath = fn
+		}
+	}
+}
+
+// WithCommandRunner overrides command execution used to install base packages.
+func WithCommandRunner(fn func(context.Context, string, ...string) error) Option {
+	return func(r *Runner) {
+		if fn != nil {
+			r.runCmd = fn
+		}
+	}
+}
+
 // New constructs a Runner. The config and bucket paths are required.
 func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error) {
 	if configDir == "" {
@@ -231,6 +252,8 @@ func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error)
 		summary:      noopSummary{},
 		git:          gitRepo{},
 		updater:      upgrade.New(),
+		lookPath:     exec.LookPath,
+		runCmd:       defaultRunCmd,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -403,6 +426,9 @@ func (r *Runner) planRef(ctx context.Context, ref string, showDiff bool) error {
 func (r *Runner) Init(ctx context.Context, repoURL string) error {
 	if repoURL == "" {
 		return errors.New("repo URL is required")
+	}
+	if err := r.ensureBasePackages(ctx); err != nil {
+		return err
 	}
 	needKey := false
 	if r.keyPath != "" {

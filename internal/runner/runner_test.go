@@ -2,10 +2,12 @@ package runner_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -323,6 +325,7 @@ func TestInitWithUpdateInitializesRemoteAndCreatesIdentity(t *testing.T) {
 		runner.WithIdentityPath(identity),
 		runner.WithUpdate(true),
 		runner.WithSummary(s),
+		runner.WithLookPath(allBasePresent),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -371,6 +374,7 @@ func TestInitGeneratesKeyAndBootstrapsSyncAndRun(t *testing.T) {
 	r, err = runner.New(repo, bucketRoot, keyPath,
 		runner.WithUpdate(true),
 		runner.WithSummary(initSum),
+		runner.WithLookPath(allBasePresent),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -613,5 +617,137 @@ func runGit(t *testing.T, dir string, args ...string) {
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+}
+
+func allBasePresent(string) (string, error) {
+	return "/usr/bin/ok", nil
+}
+
+func TestInitBasePackages(t *testing.T) {
+	upstream, _ := newUpstream(t, "after\n")
+	base := t.TempDir()
+	missingBin := func(avail ...string) func(string) (string, error) {
+		return func(name string) (string, error) {
+			if slices.Contains(avail, name) {
+				return "/usr/bin/" + name, nil
+			}
+			return "", errors.New("not found")
+		}
+	}
+
+	// 1. Dry-run with apt-get reports would install.
+	s := newSummary()
+	r, err := runner.New(filepath.Join(base, "cfg1"), filepath.Join(base, "b1"), "",
+		runner.WithSummary(s),
+		runner.WithLookPath(missingBin("apt-get")),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("would install base packages via apt-get") {
+		t.Fatalf("expected dry-run base package line, got:\n%s", s.text())
+	}
+
+	// 2. Dry-run with no supported package manager warns without failing.
+	s = newSummary()
+	r, err = runner.New(filepath.Join(base, "cfg2"), filepath.Join(base, "b2"), "",
+		runner.WithSummary(s),
+		runner.WithLookPath(missingBin()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("missing base commands") {
+		t.Fatalf("expected missing base commands line, got:\n%s", s.text())
+	}
+
+	// 3. Update mode with no supported package manager fails.
+	r, err = runner.New(filepath.Join(base, "cfg3"), filepath.Join(base, "b3"), "",
+		runner.WithUpdate(true),
+		runner.WithLookPath(missingBin()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err == nil {
+		t.Fatal("expected error when no package manager is available")
+	}
+
+	// 4. Update mode runs apt-get update + install.
+	var calls []string
+	s = newSummary()
+	r, err = runner.New(filepath.Join(base, "cfg4"), filepath.Join(base, "b4"), "",
+		runner.WithUpdate(true),
+		runner.WithSummary(s),
+		runner.WithLookPath(missingBin("apt-get")),
+		runner.WithCommandRunner(func(_ context.Context, name string, args ...string) error {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 || calls[0] != "apt-get update" || !strings.HasPrefix(calls[1], "apt-get install -y ") {
+		t.Fatalf("unexpected apt-get calls: %v", calls)
+	}
+	if !s.has("installed base packages via apt-get") {
+		t.Fatalf("expected installed line, got:\n%s", s.text())
+	}
+
+	// 5. Update mode propagates update error and install error.
+	r, err = runner.New(filepath.Join(base, "cfg5"), filepath.Join(base, "b5"), "",
+		runner.WithUpdate(true),
+		runner.WithLookPath(missingBin("apt-get")),
+		runner.WithCommandRunner(func(context.Context, string, ...string) error {
+			return errors.New("apt update failed")
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err == nil {
+		t.Fatal("expected update error")
+	}
+
+	r, err = runner.New(filepath.Join(base, "cfg6"), filepath.Join(base, "b6"), "",
+		runner.WithUpdate(true),
+		runner.WithLookPath(missingBin("apk")),
+		runner.WithCommandRunner(func(context.Context, string, ...string) error {
+			return errors.New("apk failed")
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err == nil {
+		t.Fatal("expected install error")
+	}
+
+	// 6. Default command runner executes detected package manager on PATH.
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "apk"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	r, err = runner.New(filepath.Join(base, "cfg7"), filepath.Join(base, "b7"), "",
+		runner.WithUpdate(true),
+		runner.WithGit(&fakeGit{}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err != nil {
+		t.Fatalf("expected default command runner to succeed: %v", err)
 	}
 }
