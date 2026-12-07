@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -621,12 +622,8 @@ func TestInitBasePackages(t *testing.T) {
 	upstream, _ := newUpstream(t, "after\n")
 	base := t.TempDir()
 	missingBin := func(avail ...string) func(string) (string, error) {
-		have := map[string]bool{}
-		for _, b := range avail {
-			have[b] = true
-		}
 		return func(name string) (string, error) {
-			if have[name] {
+			if slices.Contains(avail, name) {
 				return "/usr/bin/" + name, nil
 			}
 			return "", errors.New("not found")
