@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/dowhaus/gofig/compare/v0.8.0...v0.9.0) (2026-12-07)
+
+
+### Features
+
+* **cmd,notify:** add --sync to run and discover smtp_config.json ([#25](https://github.com/dowhaus/gofig/issues/25)) ([b32ead5](https://github.com/dowhaus/gofig/commit/b32ead5335794e58873f95cb907ade53d4fdfe3d))
+* **init:** install missing base bootstrap packages ([#26](https://github.com/dowhaus/gofig/issues/26)) ([2f0dc15](https://github.com/dowhaus/gofig/commit/2f0dc15840fe3fdf525743398c817f4e2be5dacf))
+
+
+### Bug Fixes
+
+* **engine:** re-check ok resources during apply after prior changes ([#28](https://github.com/dowhaus/gofig/issues/28)) ([52b385d](https://github.com/dowhaus/gofig/commit/52b385dd4147bdbfa2fc546b739f5eff96299d90))
+
 ## [0.8.0](https://github.com/dowhaus/gofig/compare/v0.7.0...v0.8.0) (2026-12-06)
 
 
