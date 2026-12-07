@@ -83,13 +83,17 @@ type roleSpec struct {
 	resources []Def
 }
 
-// Def is one declared resource. Exactly one of File, Exec, or Service is set.
+// Def is one declared resource. Exactly one of File, Exec, Service, Pkg,
+// GitHubRelease, or Compose is set.
 type Def struct {
-	ID      string            `yaml:"id"`
-	When    string            `yaml:"when"`
-	File    *resource.File    `yaml:"file"`
-	Exec    *resource.Exec    `yaml:"exec"`
-	Service *resource.Service `yaml:"service"`
+	ID            string                  `yaml:"id"`
+	When          string                  `yaml:"when"`
+	File          *resource.File          `yaml:"file"`
+	Exec          *resource.Exec          `yaml:"exec"`
+	Service       *resource.Service       `yaml:"service"`
+	Pkg           *resource.Pkg           `yaml:"pkg"`
+	GitHubRelease *resource.GitHubRelease `yaml:"github_release"`
+	Compose       *resource.Compose       `yaml:"compose"`
 }
 
 type Facts struct {
@@ -434,31 +438,30 @@ func truthy(v any) bool {
 }
 
 func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath string) (resource.Resource, error) {
+	var chosen resource.Resource
 	n := 0
-	if def.File != nil {
-		n++
-	}
-	if def.Exec != nil {
-		n++
-	}
-	if def.Service != nil {
-		n++
+	for _, r := range []struct {
+		set   bool
+		res   resource.Resource
+		setID func()
+	}{
+		{def.File != nil, def.File, func() { def.File.IDField = def.ID }},
+		{def.Exec != nil, def.Exec, func() { def.Exec.IDField = def.ID }},
+		{def.Service != nil, def.Service, func() { def.Service.IDField = def.ID }},
+		{def.Pkg != nil, def.Pkg, func() { def.Pkg.IDField = def.ID }},
+		{def.GitHubRelease != nil, def.GitHubRelease, func() { def.GitHubRelease.IDField = def.ID }},
+		{def.Compose != nil, def.Compose, func() { def.Compose.IDField = def.ID }},
+	} {
+		if r.set {
+			n++
+			chosen = r.res
+			if def.ID != "" {
+				r.setID()
+			}
+		}
 	}
 	if n != 1 {
-		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service", def.ID)
-	}
-
-	// A declared id overrides the resource's derived ID.
-	if def.ID != "" {
-		if def.File != nil {
-			def.File.IDField = def.ID
-		}
-		if def.Exec != nil {
-			def.Exec.IDField = def.ID
-		}
-		if def.Service != nil {
-			def.Service.IDField = def.ID
-		}
+		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose", def.ID)
 	}
 
 	if def.File != nil {
@@ -494,10 +497,7 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		}
 		return def.File, def.File.Validate()
 	}
-	if def.Exec != nil {
-		return def.Exec, def.Exec.Validate()
-	}
-	return def.Service, def.Service.Validate()
+	return chosen, chosen.Validate()
 }
 
 func resolveSourcePath(repoDir, baseDir, source string) (string, error) {
