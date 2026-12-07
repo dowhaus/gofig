@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/dowhaus/gofig/compare/v0.9.0...v0.10.0) (2026-12-07)
+
+
+### Features
+
+* **resource:** add pkg, github_release, and compose providers ([#29](https://github.com/dowhaus/gofig/issues/29)) ([41edcf4](https://github.com/dowhaus/gofig/commit/41edcf4d0dcc9ca1a3a61bc7b1e8a79160a0337c))
+
 ## [0.9.0](https://github.com/dowhaus/gofig/compare/v0.8.0...v0.9.0) (2026-12-07)
 
 
