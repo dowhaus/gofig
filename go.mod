@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	filippo.io/age v1.4.0
 	github.com/dowhaus/appconf v0.1.0
-	github.com/dowhaus/apprun v0.3.0
+	github.com/dowhaus/apprun v0.4.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
