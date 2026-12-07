@@ -351,3 +351,32 @@ hosts:
 		t.Fatalf("got %d resources", len(rs))
 	}
 }
+
+func TestLoadNewResourceProviders(t *testing.T) {
+	spec := `version: 1
+hosts:
+  host-1:
+    roles: [base]
+roles:
+  base:
+    - id: base-pkgs
+      pkg:
+        names: [cron, curl]
+    - id: calsyncer-bin
+      github_release:
+        repo: dowhaus/calsyncer
+        version: v0.2.3
+        asset: calsyncer_{version}_linux_{arch}
+        dest: /usr/local/bin/calsyncer
+    - id: mealie-up
+      compose:
+        file: /srv/mealie/docker-compose.yaml
+`
+	rs, err := loadSpec(t, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 3 || rs[0].ID() != "base-pkgs" || rs[1].ID() != "calsyncer-bin" || rs[2].ID() != "mealie-up" {
+		t.Fatalf("unexpected resources: %+v", rs)
+	}
+}
