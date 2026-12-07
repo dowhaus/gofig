@@ -1,6 +1,8 @@
 package notify_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dowhaus/gofig/internal/notify"
@@ -83,5 +85,36 @@ func TestNewFromEnv(t *testing.T) {
 	env["GOFIG_SMTP_TLS"] = ""
 	if m := notify.NewFromEnv(func(k string) string { return env[k] }); m == nil {
 		t.Fatal("expected non-nil mailer with default STARTTLS")
+	}
+}
+
+func TestFindConfigAndNewFromConfig(t *testing.T) {
+	if notify.NewFromConfig("gofig", nil) != nil {
+		t.Fatal("expected nil for nil getenv")
+	}
+
+	emptyDir := t.TempDir()
+	if notify.NewFromConfig("gofig", func(string) string { return "" }, emptyDir) != nil {
+		t.Fatal("expected nil when no config file or env vars are set")
+	}
+
+	// Bad JSON logs a warning and falls back to env (nil when unset).
+	badDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badDir, "smtp_config.json"), []byte("{bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if notify.NewFromConfig("gofig", func(string) string { return "" }, badDir) != nil {
+		t.Fatal("expected nil on invalid JSON with empty env")
+	}
+
+	// Valid smtp_config.json constructs mailer.
+	cfgDir := t.TempDir()
+	cfgPath := filepath.Join(cfgDir, "smtp_config.json")
+	cfgJSON := `{"smtp_host":"smtp.example.com","smtp_port":587,"smtp_from":"gofig@example.com","smtp_to":"ops@example.com","smtp_user":"u","smtp_password":"p","smtp_tls":false}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if m := notify.NewFromConfig("gofig", func(string) string { return "" }, emptyDir, cfgDir); m == nil {
+		t.Fatal("expected non-nil mailer from smtp_config.json")
 	}
 }

@@ -15,7 +15,7 @@ func main() {
 		"gofig",
 		"Declarative, idempotent configuration management",
 		apprun.WithAutoDotEnv(true),
-		apprun.WithSummaryMailer(notify.NewFromEnv(os.Getenv)),
+		apprun.WithSummaryMailer(notify.NewFromConfig("gofig", os.Getenv)),
 	)
 	gofig.Run()
 }

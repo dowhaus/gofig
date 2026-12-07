@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dowhaus/appconf"
 	"github.com/dowhaus/apprun"
 )
 
@@ -74,4 +75,30 @@ func NewFromEnv(getenv func(string) string) apprun.SummaryMailer {
 		opts = append(opts, apprun.WithSMTPTLS(false))
 	}
 	return ChangesOrErrorsOnly(apprun.NewSMTPMailer(host, from, to, opts...))
+}
+
+// NewFromConfig constructs an SMTP SummaryMailer using appconf layered over
+// smtp_config.json (located via apprun.FindConfig) and environment variables.
+func NewFromConfig(appName string, getenv func(string) string, dirs ...string) apprun.SummaryMailer {
+	if getenv == nil {
+		return nil
+	}
+	prefix := strings.ToUpper(appName)
+	cfg := appconf.New(
+		appconf.WithEnvPrefix(prefix),
+		appconf.WithEnvLookup(func(k string) (string, bool) {
+			v := getenv(k)
+			return v, v != ""
+		}),
+	)
+	cfg.LoadEnv()
+	if path := apprun.FindConfig(appName, "smtp_config.json", dirs...); path != "" {
+		if err := cfg.LoadFile(path); err != nil {
+			slog.Warn("failed to load smtp config", "path", path, "error", err)
+		}
+	}
+	return NewFromEnv(func(k string) string {
+		key := strings.TrimPrefix(strings.ToLower(k), "gofig_")
+		return cfg.GetString(key)
+	})
 }
