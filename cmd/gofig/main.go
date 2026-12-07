@@ -2,7 +2,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/dowhaus/apprun"
@@ -11,16 +10,12 @@ import (
 )
 
 func main() {
-	if err := notify.LoadEnvFileFromArgs(os.Args[1:], os.Setenv, os.Getenv); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 	gofig := apprun.NewCLI(
 		cmd.RootCmd,
 		"gofig",
 		"Declarative, idempotent configuration management",
 		apprun.WithAutoDotEnv(true),
-		apprun.WithSummaryMailer(notify.NewFromEnv(os.Getenv)),
+		apprun.WithSummaryMailer(notify.NewFromConfig("gofig", os.Getenv)),
 	)
 	gofig.Run()
 }

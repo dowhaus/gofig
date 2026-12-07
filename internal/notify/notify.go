@@ -2,13 +2,13 @@
 package notify
 
 import (
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/dowhaus/appconf"
 	"github.com/dowhaus/apprun"
 )
 
@@ -79,63 +79,50 @@ func NewFromEnv(getenv func(string) string) apprun.SummaryMailer {
 	return ChangesOrErrorsOnly(apprun.NewSMTPMailer(host, from, to, opts...))
 }
 
-// LoadEnvFileFromArgs scans args for --env-file flags, loads KEY=VALUE pairs
-// via setenv, and defaults GOFIG_SUMMARY_EMAIL_TO from GOFIG_SMTP_TO if unset.
-func LoadEnvFileFromArgs(args []string, setenv func(string, string) error, getenv func(string) string) error {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		var path string
-		switch {
-		case arg == "--env-file":
-			if i+1 >= len(args) {
-				return errors.New("--env-file requires a path")
-			}
-			i++
-			path = args[i]
-		case strings.HasPrefix(arg, "--env-file="):
-			path = strings.TrimPrefix(arg, "--env-file=")
-		default:
-			continue
-		}
-		if err := loadEnvFile(path, setenv); err != nil {
-			return err
+// FindConfig returns the first regular file matching filename across dirs, or
+// across ., /opt/<appName>, /srv/<appName>, /etc/<appName>, and
+// /etc/<appName>/secrets when dirs is empty.
+func FindConfig(appName, filename string, dirs ...string) string {
+	if len(dirs) == 0 {
+		dirs = []string{
+			".",
+			filepath.Join("/opt", appName),
+			filepath.Join("/srv", appName),
+			filepath.Join("/etc", appName),
+			filepath.Join("/etc", appName, "secrets"),
 		}
 	}
-	if to := strings.TrimSpace(getenv("GOFIG_SMTP_TO")); to != "" && strings.TrimSpace(getenv("GOFIG_SUMMARY_EMAIL_TO")) == "" {
-		return setenv("GOFIG_SUMMARY_EMAIL_TO", to)
+	for _, dir := range dirs {
+		p := filepath.Join(dir, filename)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
 	}
-	return nil
+	return ""
 }
 
-func loadEnvFile(path string, setenv func(string, string) error) error {
-	//nolint:gosec // env file path is explicitly provided by the caller via --env-file
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read env file %s: %w", path, err)
+// NewFromConfig constructs an SMTP SummaryMailer using appconf layered over
+// smtp_config.json (located via FindConfig) and environment variables.
+func NewFromConfig(appName string, getenv func(string) string, dirs ...string) apprun.SummaryMailer {
+	if getenv == nil {
+		return nil
 	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		k = strings.TrimSpace(k)
-		v = strings.TrimSpace(v)
-		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
-			v = v[1 : len(v)-1]
-		}
-		if k != "" {
-			if err := setenv(k, v); err != nil {
-				return fmt.Errorf("set %s from %s: %w", k, path, err)
-			}
+	prefix := strings.ToUpper(appName)
+	cfg := appconf.New(
+		appconf.WithEnvPrefix(prefix),
+		appconf.WithEnvLookup(func(k string) (string, bool) {
+			v := getenv(k)
+			return v, v != ""
+		}),
+	)
+	cfg.LoadEnv()
+	if path := FindConfig(appName, "smtp_config.json", dirs...); path != "" {
+		if err := cfg.LoadFile(path); err != nil {
+			slog.Warn("failed to load smtp config", "path", path, "error", err)
 		}
 	}
-	return nil
+	return NewFromEnv(func(k string) string {
+		key := strings.TrimPrefix(strings.ToLower(k), "gofig_")
+		return cfg.GetString(key)
+	})
 }

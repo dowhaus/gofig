@@ -180,7 +180,7 @@ func TestSelfUpdateCommandDispatch(t *testing.T) {
 }
 
 func TestRunWithSyncMissingRepo(t *testing.T) {
-	if err := runCLI(t, "run", "--sync", "--env-file", "ignored",
+	if err := runCLI(t, "run", "--sync",
 		"--config-dir", filepath.Join(t.TempDir(), "missing"),
 		"--bucket", filepath.Join(t.TempDir(), "bucket"),
 	); err == nil {

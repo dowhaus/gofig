@@ -1,7 +1,6 @@
 package notify_test
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -89,44 +88,42 @@ func TestNewFromEnv(t *testing.T) {
 	}
 }
 
-func TestLoadEnvFileFromArgs(t *testing.T) {
-	dir := t.TempDir()
-	envPath := filepath.Join(dir, "smtp.env")
-	content := "# comment\n\nnoequals\nexport GOFIG_SMTP_HOST=\"smtp.example.com\"\nGOFIG_SMTP_TO='ops@example.com'\n"
-	if err := os.WriteFile(envPath, []byte(content), 0600); err != nil {
+func TestFindConfigAndNewFromConfig(t *testing.T) {
+	if notify.NewFromConfig("gofig", nil) != nil {
+		t.Fatal("expected nil for nil getenv")
+	}
+
+	emptyDir := t.TempDir()
+	if got := notify.FindConfig("gofig", "smtp_config.json", emptyDir); got != "" {
+		t.Fatalf("expected empty path, got %q", got)
+	}
+	if got := notify.FindConfig("gofig", "smtp_config.json"); got != "" {
+		t.Logf("found existing smtp_config.json on host: %q", got)
+	}
+	if notify.NewFromConfig("gofig", func(string) string { return "" }, emptyDir) != nil {
+		t.Fatal("expected nil when no config file or env vars are set")
+	}
+
+	// Bad JSON logs a warning and falls back to env (nil when unset).
+	badDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badDir, "smtp_config.json"), []byte("{bad"), 0600); err != nil {
 		t.Fatal(err)
 	}
-
-	got := map[string]string{}
-	setenv := func(k, v string) error {
-		got[k] = v
-		return nil
-	}
-	getenv := func(k string) string { return got[k] }
-
-	if err := notify.LoadEnvFileFromArgs([]string{"run", "--env-file", envPath, "--", "--env-file", "ignored"}, setenv, getenv); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got["GOFIG_SMTP_HOST"] != "smtp.example.com" || got["GOFIG_SMTP_TO"] != "ops@example.com" || got["GOFIG_SUMMARY_EMAIL_TO"] != "ops@example.com" {
-		t.Fatalf("unexpected env map: %+v", got)
+	if notify.NewFromConfig("gofig", func(string) string { return "" }, badDir) != nil {
+		t.Fatal("expected nil on invalid JSON with empty env")
 	}
 
-	got = map[string]string{}
-	if err := notify.LoadEnvFileFromArgs([]string{"run", "--env-file=" + envPath}, setenv, getenv); err != nil {
-		t.Fatalf("unexpected error with = syntax: %v", err)
+	// Valid smtp_config.json constructs mailer.
+	cfgDir := t.TempDir()
+	cfgPath := filepath.Join(cfgDir, "smtp_config.json")
+	cfgJSON := `{"smtp_host":"smtp.example.com","smtp_port":587,"smtp_from":"gofig@example.com","smtp_to":"ops@example.com","smtp_user":"u","smtp_password":"p","smtp_tls":false}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0600); err != nil {
+		t.Fatal(err)
 	}
-
-	if err := notify.LoadEnvFileFromArgs(nil, setenv, func(string) string { return "" }); err != nil {
-		t.Fatalf("unexpected error with no args: %v", err)
+	if got := notify.FindConfig("gofig", "smtp_config.json", emptyDir, cfgDir); got != cfgPath {
+		t.Fatalf("expected %q, got %q", cfgPath, got)
 	}
-	if err := notify.LoadEnvFileFromArgs([]string{"--env-file"}, setenv, getenv); err == nil {
-		t.Fatal("expected error for missing --env-file path")
-	}
-	if err := notify.LoadEnvFileFromArgs([]string{"--env-file", filepath.Join(dir, "missing.env")}, setenv, getenv); err == nil {
-		t.Fatal("expected error for nonexistent env file")
-	}
-	failSet := func(string, string) error { return errors.New("boom") }
-	if err := notify.LoadEnvFileFromArgs([]string{"--env-file", envPath}, failSet, getenv); err == nil {
-		t.Fatal("expected setenv error to propagate")
+	if m := notify.NewFromConfig("gofig", func(string) string { return "" }, emptyDir, cfgDir); m == nil {
+		t.Fatal("expected non-nil mailer from smtp_config.json")
 	}
 }
