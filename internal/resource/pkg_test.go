@@ -51,7 +51,7 @@ func TestPkgCheckAndApply(t *testing.T) {
 	}
 
 	// apt-get: installed vs missing (exit error and deinstall status) + apply.
-	installed := map[string]bool{"curl": true}
+	installed := []string{"curl"}
 	var calls []string
 	p = &resource.Pkg{
 		Names: []string{"curl", "cron", "vim"},
@@ -65,7 +65,7 @@ func TestPkgCheckAndApply(t *testing.T) {
 			calls = append(calls, bin+" "+strings.Join(args, " "))
 			if bin == "dpkg-query" {
 				pkg := args[len(args)-1]
-				if installed[pkg] {
+				if slices.Contains(installed, pkg) {
 					return []byte("install ok installed"), nil
 				}
 				if pkg == "vim" {
@@ -74,8 +74,7 @@ func TestPkgCheckAndApply(t *testing.T) {
 				return nil, exitErr
 			}
 			if bin == "apt-get" && slices.Contains(args, "install") {
-				installed["cron"] = true
-				installed["vim"] = true
+				installed = append(installed, "cron", "vim")
 			}
 			return nil, nil
 		},
