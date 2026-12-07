@@ -3,8 +3,6 @@ package notify
 
 import (
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -79,30 +77,8 @@ func NewFromEnv(getenv func(string) string) apprun.SummaryMailer {
 	return ChangesOrErrorsOnly(apprun.NewSMTPMailer(host, from, to, opts...))
 }
 
-// FindConfig returns the first regular file matching filename across dirs, or
-// across ., /opt/<appName>, /srv/<appName>, /etc/<appName>, and
-// /etc/<appName>/secrets when dirs is empty.
-func FindConfig(appName, filename string, dirs ...string) string {
-	if len(dirs) == 0 {
-		dirs = []string{
-			".",
-			filepath.Join("/opt", appName),
-			filepath.Join("/srv", appName),
-			filepath.Join("/etc", appName),
-			filepath.Join("/etc", appName, "secrets"),
-		}
-	}
-	for _, dir := range dirs {
-		p := filepath.Join(dir, filename)
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p
-		}
-	}
-	return ""
-}
-
 // NewFromConfig constructs an SMTP SummaryMailer using appconf layered over
-// smtp_config.json (located via FindConfig) and environment variables.
+// smtp_config.json (located via apprun.FindConfig) and environment variables.
 func NewFromConfig(appName string, getenv func(string) string, dirs ...string) apprun.SummaryMailer {
 	if getenv == nil {
 		return nil
@@ -116,7 +92,7 @@ func NewFromConfig(appName string, getenv func(string) string, dirs ...string) a
 		}),
 	)
 	cfg.LoadEnv()
-	if path := FindConfig(appName, "smtp_config.json", dirs...); path != "" {
+	if path := apprun.FindConfig(appName, "smtp_config.json", dirs...); path != "" {
 		if err := cfg.LoadFile(path); err != nil {
 			slog.Warn("failed to load smtp config", "path", path, "error", err)
 		}

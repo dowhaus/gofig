@@ -94,12 +94,6 @@ func TestFindConfigAndNewFromConfig(t *testing.T) {
 	}
 
 	emptyDir := t.TempDir()
-	if got := notify.FindConfig("gofig", "smtp_config.json", emptyDir); got != "" {
-		t.Fatalf("expected empty path, got %q", got)
-	}
-	if got := notify.FindConfig("gofig", "smtp_config.json"); got != "" {
-		t.Logf("found existing smtp_config.json on host: %q", got)
-	}
 	if notify.NewFromConfig("gofig", func(string) string { return "" }, emptyDir) != nil {
 		t.Fatal("expected nil when no config file or env vars are set")
 	}
@@ -119,9 +113,6 @@ func TestFindConfigAndNewFromConfig(t *testing.T) {
 	cfgJSON := `{"smtp_host":"smtp.example.com","smtp_port":587,"smtp_from":"gofig@example.com","smtp_to":"ops@example.com","smtp_user":"u","smtp_password":"p","smtp_tls":false}`
 	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0600); err != nil {
 		t.Fatal(err)
-	}
-	if got := notify.FindConfig("gofig", "smtp_config.json", emptyDir, cfgDir); got != cfgPath {
-		t.Fatalf("expected %q, got %q", cfgPath, got)
 	}
 	if m := notify.NewFromConfig("gofig", func(string) string { return "" }, emptyDir, cfgDir); m == nil {
 		t.Fatal("expected non-nil mailer from smtp_config.json")
