@@ -438,3 +438,27 @@ func TestPlanIncludesDiffAndPropagatesDiffError(t *testing.T) {
 		t.Fatal("expected diff error")
 	}
 }
+
+func TestApplyRechecksCleanResourceAfterPriorChange(t *testing.T) {
+	e := &engine.Engine{}
+	first := &scripted{id: "compose", drifts: []bool{true, true}, applyChanged: true}
+	// Plan sees ok (false), then Apply re-checks after first changes and sees drift (true).
+	second := &scripted{id: "up", drifts: []bool{false, true}, applyChanged: true}
+
+	rs := []resource.Resource{first, second}
+	changes, err := e.Plan(context.Background(), rs)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if changes[0].State != "drift" || changes[1].State != "ok" {
+		t.Fatalf("unexpected plan states: %+v", changes)
+	}
+
+	results, err := e.Apply(context.Background(), rs, changes, "run-1", true)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(results) != 2 || !results[0].Changed || !results[1].Changed {
+		t.Fatalf("expected both resources to apply in one run, got %+v", results)
+	}
+}
