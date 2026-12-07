@@ -94,8 +94,9 @@ func (e *Engine) Apply(ctx context.Context, rs []resource.Resource, changes []Ch
 		byID[r.ID()] = r
 	}
 	var results []Result
+	anyChanged := false
 	for _, c := range changes {
-		if c.State != "drift" {
+		if c.State != "drift" && !anyChanged {
 			continue
 		}
 		r := byID[c.ID]
@@ -122,6 +123,9 @@ func (e *Engine) Apply(ctx context.Context, rs []resource.Resource, changes []Ch
 			return nil, fmt.Errorf("%s: %w", r.ID(), err)
 		}
 		slog.Info("applied resource", "id", r.ID(), "changed", changed)
+		if changed {
+			anyChanged = true
+		}
 		results = append(results, Result{ID: r.ID(), Changed: changed})
 	}
 	return results, nil
