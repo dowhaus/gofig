@@ -45,7 +45,7 @@ func defaultRunCmd(ctx context.Context, name string, args ...string) error {
 
 func (r *Runner) ensureBasePackages(ctx context.Context) error {
 	var missing []string
-	for _, bin := range []string{"git", "ssh", "age", "curl", "sudo"} {
+	for _, bin := range []string{"git", "ssh", "curl", "sudo"} {
 		if _, err := r.lookPath(bin); err != nil {
 			missing = append(missing, bin)
 		}

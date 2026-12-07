@@ -325,6 +325,7 @@ func TestInitWithUpdateInitializesRemoteAndCreatesIdentity(t *testing.T) {
 		runner.WithIdentityPath(identity),
 		runner.WithUpdate(true),
 		runner.WithSummary(s),
+		runner.WithLookPath(allBasePresent),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -373,6 +374,7 @@ func TestInitGeneratesKeyAndBootstrapsSyncAndRun(t *testing.T) {
 	r, err = runner.New(repo, bucketRoot, keyPath,
 		runner.WithUpdate(true),
 		runner.WithSummary(initSum),
+		runner.WithLookPath(allBasePresent),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -616,6 +618,10 @@ func runGit(t *testing.T, dir string, args ...string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
 	}
+}
+
+func allBasePresent(string) (string, error) {
+	return "/usr/bin/ok", nil
 }
 
 func TestInitBasePackages(t *testing.T) {

@@ -283,7 +283,7 @@ func TestSyncWithoutSummaryUsesNoop(t *testing.T) {
 
 func TestInitUsesGitDependency(t *testing.T) {
 	g := &fakeGit{}
-	r := syncRunner(t, g, runner.WithUpdate(true))
+	r := syncRunner(t, g, runner.WithUpdate(true), runner.WithLookPath(allBasePresent))
 	if err := r.Init(context.Background(), "git@example.com:config.git"); err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,8 @@ func TestInitWithKeyGenGithubURLAndErrors(t *testing.T) {
 	r, err := runner.New(filepath.Join(base, "cfg1"), filepath.Join(base, "bucket"), missingKey,
 		runner.WithGit(&fakeGit{pubKey: "ssh-ed25519 AAAA test"}),
 		runner.WithUpdate(true),
-		runner.WithSummary(s))
+		runner.WithSummary(s),
+		runner.WithLookPath(allBasePresent))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -785,7 +786,8 @@ func TestInitWithAgeKeyPathOverrideAndError(t *testing.T) {
 		runner.WithAgeKeyPath(ageKey),
 		runner.WithGit(&fakeGit{}),
 		runner.WithUpdate(true),
-		runner.WithSummary(s))
+		runner.WithSummary(s),
+		runner.WithLookPath(allBasePresent))
 	if err != nil {
 		t.Fatal(err)
 	}
