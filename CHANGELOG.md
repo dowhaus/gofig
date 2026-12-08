@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2](https://github.com/dowhaus/gofig/compare/v0.10.1...v0.10.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **runner:** omit clean ok resources from summary output ([#34](https://github.com/dowhaus/gofig/issues/34)) ([cc58ef2](https://github.com/dowhaus/gofig/commit/cc58ef2685b76d07f477a7fd249ec969ca0a413c))
+
 ## [0.10.1](https://github.com/dowhaus/gofig/compare/v0.10.0...v0.10.1) (2026-12-07)
 
 
