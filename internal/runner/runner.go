@@ -637,10 +637,7 @@ func (r *Runner) engine(b *bucket.Bucket) *engine.Engine {
 }
 
 func formatChange(change engine.Change) string {
-	if change.Detail != "" {
-		return fmt.Sprintf("%-5s %s (%s)", change.State, change.ID, change.Detail)
-	}
-	return fmt.Sprintf("%-5s %s", change.State, change.ID)
+	return fmt.Sprintf("%-5s %s (%s)", change.State, change.ID, change.Detail)
 }
 
 func (r *Runner) writePlanPreview(changes []engine.Change) {
@@ -658,14 +655,15 @@ func (r *Runner) writePlanPreview(changes []engine.Change) {
 func (r *Runner) reportPlan(changes []engine.Change, showDiff bool) {
 	drift := 0
 	for _, change := range changes {
+		if change.State != "drift" {
+			continue
+		}
+		drift++
 		r.summary.AddLine(formatChange(change))
 		if showDiff && change.Diff != "" {
 			for line := range strings.SplitSeq(change.Diff, "\n") {
 				r.summary.AddLine(line)
 			}
-		}
-		if change.State == "drift" {
-			drift++
 		}
 	}
 	r.summary.SetCounter("drift", int64(drift))

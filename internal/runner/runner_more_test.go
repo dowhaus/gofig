@@ -753,12 +753,14 @@ func TestRunInteractivePrintsPlanBeforeConfirmPrompt(t *testing.T) {
 	}
 
 	var errBuf strings.Builder
+	s := newSummary()
 	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
 		runner.WithIdentityPath(writeIdentity(t)),
 		runner.WithUpdate(true),
 		runner.WithDiff(true),
 		runner.WithInput(strings.NewReader("n\n")),
-		runner.WithErrorOutput(&errBuf))
+		runner.WithErrorOutput(&errBuf),
+		runner.WithSummary(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,6 +776,9 @@ func TestRunInteractivePrintsPlanBeforeConfirmPrompt(t *testing.T) {
 	}
 	if strings.Contains(got, "ok    clean") {
 		t.Fatalf("prompt preview should omit clean resources:\n%s", got)
+	}
+	if s.has("ok    clean") {
+		t.Fatalf("summary should omit clean ok resources:\n%s", s.text())
 	}
 }
 
