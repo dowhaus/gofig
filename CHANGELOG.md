@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.10.3](https://github.com/dowhaus/gofig/compare/v0.10.2...v0.10.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update go module directive to v1.27.5 ([#36](https://github.com/dowhaus/gofig/issues/36)) ([65b6030](https://github.com/dowhaus/gofig/commit/65b6030cbdd52bade22137d1b53bd314c1480fb6))
+* **deps:** update module github.com/dowhaus/appconf to v0.1.1 ([#39](https://github.com/dowhaus/gofig/issues/39)) ([5dc84d3](https://github.com/dowhaus/gofig/commit/5dc84d3ed041c262f71d529a1b0f362f0218f19d))
+* **deps:** update module github.com/dowhaus/apprun to v0.4.1 ([#38](https://github.com/dowhaus/gofig/issues/38)) ([af4f633](https://github.com/dowhaus/gofig/commit/af4f633e50da4f5e4f656ebbbfee0f5a586f5b7a))
+
 ## [0.10.2](https://github.com/dowhaus/gofig/compare/v0.10.1...v0.10.2) (2026-12-08)
 
 
