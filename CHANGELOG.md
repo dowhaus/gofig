@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/dowhaus/gofig/compare/v0.10.3...v0.11.0) (2026-12-09)
+
+
+### Features
+
+* **deps:** bump apprun to v0.5.0 for email hostnames ([#40](https://github.com/dowhaus/gofig/issues/40)) ([b9ac8c9](https://github.com/dowhaus/gofig/commit/b9ac8c9d14aa60766ef6061d4a850f3ec11228d9))
+
 ## [0.10.3](https://github.com/dowhaus/gofig/compare/v0.10.2...v0.10.3) (2026-12-09)
 
 
