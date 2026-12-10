@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	defaultReleaseDirMode  = 0o755
-	defaultReleaseBinMode  = 0o755
-	defaultReleaseFileMode = 0o644
+	defaultReleaseStateDirMode = 0o750
+	defaultReleaseFileMode     = 0o600
 )
 
 // GitHubRelease installs or updates a binary from a GitHub Release asset,
@@ -141,7 +140,7 @@ func (r *GitHubRelease) Apply(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	vf := r.versionFilePath()
-	if err := os.MkdirAll(filepath.Dir(vf), defaultReleaseDirMode); err != nil {
+	if err := os.MkdirAll(filepath.Dir(vf), defaultReleaseStateDirMode); err != nil {
 		return false, err
 	}
 	if err := os.WriteFile(vf, []byte(r.Version+"\n"), defaultReleaseFileMode); err != nil {
@@ -210,11 +209,11 @@ func extractTarGzBinary(archive []byte, name string) ([]byte, error) {
 
 func writeExecutableAtomic(dest string, data []byte) error {
 	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, defaultReleaseDirMode); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // system binary directory must be traversable
 		return err
 	}
 	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.tmp", filepath.Base(dest)))
-	if err := os.WriteFile(tmpPath, data, defaultReleaseBinMode); err != nil {
+	if err := os.WriteFile(tmpPath, data, 0o755); err != nil { //nolint:gosec // installed binary must be executable
 		return err
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {
