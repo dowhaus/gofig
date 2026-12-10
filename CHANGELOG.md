@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.1](https://github.com/dowhaus/gofig/compare/v0.11.0...v0.11.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/dowhaus/apprun to v0.6.0 ([#43](https://github.com/dowhaus/gofig/issues/43)) ([53b9f7f](https://github.com/dowhaus/gofig/commit/53b9f7fda466a29060f625d3c72c6d6549016982))
+* **resource:** satisfy gosec G301/G306 in release installer ([#44](https://github.com/dowhaus/gofig/issues/44)) ([d555c97](https://github.com/dowhaus/gofig/commit/d555c97cf39b4291d4ac72b4def19b72bea8fb24))
+
 ## [0.11.0](https://github.com/dowhaus/gofig/compare/v0.10.3...v0.11.0) (2026-12-09)
 
 
