@@ -380,3 +380,98 @@ roles:
 		t.Fatalf("unexpected resources: %+v", rs)
 	}
 }
+
+func TestLoadRendersResourceFieldTemplates(t *testing.T) {
+	spec := `version: 1
+defaults:
+  vars:
+    gofig_version: v0.11.1
+    domain: dowhaus.com
+    update_flag: true
+    pkg_extra: curl
+hosts:
+  host-1:
+    roles: [app]
+roles:
+  app:
+    - id: app-pkg
+      pkg:
+        names: ["cron", "{{.Vars.pkg_extra}}"]
+    - id: app-svc
+      service:
+        name: "app-{{.Host}}"
+    - id: app-rel
+      github_release:
+        repo: dowhaus/gofig
+        version: "{{.Vars.gofig_version}}"
+        asset: gofig_linux_{arch}.tar.gz
+        dest: "/usr/local/bin/{{.Host}}-gofig"
+    - id: app-file
+      file:
+        path: "/etc/hooks/{{.Vars.domain}}.sh"
+        mode: "0755"
+        content: "host={{.Host}}{{if .Vars.update_flag}} -u{{end}}"
+        reload: "/etc/hooks/{{.Vars.domain}}.sh{{if .Vars.update_flag}} -u{{end}}"
+    - id: app-exec
+      exec:
+        command: "echo {{.Vars.domain}}"
+        creates: "/var/lib/{{.Host}}/done"
+    - id: app-compose
+      compose:
+        file: "/srv/{{.Host}}/compose.yaml"
+        env_file: "/srv/{{.Host}}/.env"
+`
+
+	rs, err := loadSpec(t, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 6 {
+		t.Fatalf("got %d resources, want 6", len(rs))
+	}
+
+	pkg := rs[0].(*resource.Pkg)
+	if len(pkg.Names) != 2 || pkg.Names[1] != "curl" {
+		t.Fatalf("pkg.Names = %v", pkg.Names)
+	}
+	svc := rs[1].(*resource.Service)
+	if svc.Name != "app-host-1" {
+		t.Fatalf("svc.Name = %q", svc.Name)
+	}
+	rel := rs[2].(*resource.GitHubRelease)
+	if rel.Version != "v0.11.1" || rel.Dest != "/usr/local/bin/host-1-gofig" {
+		t.Fatalf("rel = %+v", rel)
+	}
+	f := rs[3].(*resource.File)
+	if f.Path != "/etc/hooks/dowhaus.com.sh" || f.Content != "host=host-1 -u" || f.Reload != "/etc/hooks/dowhaus.com.sh -u" {
+		t.Fatalf("file = %+v", f)
+	}
+	ex := rs[4].(*resource.Exec)
+	if ex.Command != "echo dowhaus.com" || ex.Creates != "/var/lib/host-1/done" {
+		t.Fatalf("exec = %+v", ex)
+	}
+	comp := rs[5].(*resource.Compose)
+	if comp.File != "/srv/host-1/compose.yaml" || comp.EnvFile != "/srv/host-1/.env" {
+		t.Fatalf("compose = %+v", comp)
+	}
+}
+
+func TestLoadResourceFieldTemplateMissingVar(t *testing.T) {
+	spec := `version: 1
+hosts:
+  host-1:
+    roles: [app]
+roles:
+  app:
+    - id: rel
+      github_release:
+        repo: dowhaus/gofig
+        version: "{{.Vars.missing}}"
+        asset: gofig_linux_{arch}.tar.gz
+        dest: /usr/local/bin/gofig
+`
+
+	if _, err := loadSpec(t, spec); err == nil {
+		t.Fatal("expected error for missing template var")
+	}
+}

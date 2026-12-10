@@ -440,33 +440,38 @@ func truthy(v any) bool {
 func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath string) (resource.Resource, error) {
 	var chosen resource.Resource
 	n := 0
-	for _, r := range []struct {
-		set   bool
-		res   resource.Resource
-		setID func()
-	}{
-		{def.File != nil, def.File, func() { def.File.IDField = def.ID }},
-		{def.Exec != nil, def.Exec, func() { def.Exec.IDField = def.ID }},
-		{def.Service != nil, def.Service, func() { def.Service.IDField = def.ID }},
-		{def.Pkg != nil, def.Pkg, func() { def.Pkg.IDField = def.ID }},
-		{def.GitHubRelease != nil, def.GitHubRelease, func() { def.GitHubRelease.IDField = def.ID }},
-		{def.Compose != nil, def.Compose, func() { def.Compose.IDField = def.ID }},
+	for _, set := range []bool{
+		def.File != nil,
+		def.Exec != nil,
+		def.Service != nil,
+		def.Pkg != nil,
+		def.GitHubRelease != nil,
+		def.Compose != nil,
 	} {
-		if r.set {
+		if set {
 			n++
-			chosen = r.res
-			if def.ID != "" {
-				r.setID()
-			}
 		}
 	}
 	if n != 1 {
 		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose", def.ID)
 	}
 
-	if def.File != nil {
-		if def.File.Source != "" {
-			path, err := resolveSourcePath(repoDir, baseDir, def.File.Source)
+	tmplName := def.ID
+	if tmplName == "" {
+		tmplName = "resource"
+	}
+
+	switch {
+	case def.File != nil:
+		f := *def.File
+		if def.ID != "" {
+			f.IDField = def.ID
+		}
+		if err := renderFields(tmplName, facts, &f.Path, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.Decrypt); err != nil {
+			return nil, err
+		}
+		if f.Source != "" {
+			path, err := resolveSourcePath(repoDir, baseDir, f.Source)
 			if err != nil {
 				return nil, err
 			}
@@ -474,30 +479,105 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 			if err != nil {
 				return nil, err
 			}
-			if def.File.Decrypt == "age" {
+			if f.Decrypt == "age" {
 				slog.Debug("decrypting age secret", "id", def.ID, "source", path)
-				def.File.Sensitive = true
+				f.Sensitive = true
 				plain, err := secret.Decrypt(raw, ageKeyPath)
 				if err != nil {
-					return nil, fmt.Errorf("decrypt %s: %w", def.File.Source, err)
+					return nil, fmt.Errorf("decrypt %s: %w", f.Source, err)
 				}
-				def.File.SetContent(plain)
+				f.SetContent(plain)
 			} else {
 				slog.Debug("rendering template", "id", def.ID, "source", path)
-				tmpl, err := template.New(filepath.Base(path)).Option("missingkey=error").Parse(string(raw))
+				rendered, err := executeTemplate(filepath.Base(path), path, string(raw), facts)
 				if err != nil {
-					return nil, fmt.Errorf("template %s: %w", path, err)
+					return nil, err
 				}
-				var buf bytes.Buffer
-				if err := tmpl.Execute(&buf, facts); err != nil {
-					return nil, fmt.Errorf("render %s: %w", path, err)
-				}
-				def.File.SetContent(buf.Bytes())
+				f.SetContent([]byte(rendered))
 			}
 		}
-		return def.File, def.File.Validate()
+		chosen = &f
+	case def.Exec != nil:
+		e := *def.Exec
+		if def.ID != "" {
+			e.IDField = def.ID
+		}
+		if err := renderFields(tmplName, facts, &e.Command, &e.OnlyIf, &e.Unless, &e.Creates); err != nil {
+			return nil, err
+		}
+		chosen = &e
+	case def.Service != nil:
+		s := *def.Service
+		if def.ID != "" {
+			s.IDField = def.ID
+		}
+		if err := renderFields(tmplName, facts, &s.Name); err != nil {
+			return nil, err
+		}
+		chosen = &s
+	case def.Pkg != nil:
+		p := *def.Pkg
+		if def.ID != "" {
+			p.IDField = def.ID
+		}
+		if len(p.Names) > 0 {
+			p.Names = append([]string(nil), p.Names...)
+		}
+		if err := renderFields(tmplName, facts, &p.Name); err != nil {
+			return nil, err
+		}
+		for i := range p.Names {
+			if err := renderFields(tmplName, facts, &p.Names[i]); err != nil {
+				return nil, err
+			}
+		}
+		chosen = &p
+	case def.GitHubRelease != nil:
+		g := *def.GitHubRelease
+		if def.ID != "" {
+			g.IDField = def.ID
+		}
+		if err := renderFields(tmplName, facts, &g.Repo, &g.Version, &g.Asset, &g.Checksums, &g.Binary, &g.Dest, &g.VersionFile); err != nil {
+			return nil, err
+		}
+		chosen = &g
+	case def.Compose != nil:
+		c := *def.Compose
+		if def.ID != "" {
+			c.IDField = def.ID
+		}
+		if err := renderFields(tmplName, facts, &c.File, &c.EnvFile); err != nil {
+			return nil, err
+		}
+		chosen = &c
 	}
 	return chosen, chosen.Validate()
+}
+
+func renderFields(name string, facts Facts, fields ...*string) error {
+	for _, f := range fields {
+		if !strings.Contains(*f, "{{") {
+			continue
+		}
+		rendered, err := executeTemplate(name, name, *f, facts)
+		if err != nil {
+			return err
+		}
+		*f = rendered
+	}
+	return nil
+}
+
+func executeTemplate(name, label, raw string, facts Facts) (string, error) {
+	tmpl, err := template.New(name).Option("missingkey=error").Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("template %s: %w", label, err)
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, facts); err != nil {
+		return "", fmt.Errorf("render %s: %w", label, err)
+	}
+	return buf.String(), nil
 }
 
 func resolveSourcePath(repoDir, baseDir, source string) (string, error) {
