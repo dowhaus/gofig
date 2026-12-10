@@ -456,65 +456,29 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose", def.ID)
 	}
 
-	tmplName := def.ID
-	if tmplName == "" {
-		tmplName = "resource"
-	}
-
+	var fields []*string
 	switch {
 	case def.File != nil:
 		f := *def.File
 		if def.ID != "" {
 			f.IDField = def.ID
 		}
-		if err := renderFields(tmplName, facts, &f.Path, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.Decrypt); err != nil {
-			return nil, err
-		}
-		if f.Source != "" {
-			path, err := resolveSourcePath(repoDir, baseDir, f.Source)
-			if err != nil {
-				return nil, err
-			}
-			raw, err := os.ReadFile(path) //nolint:gosec // path is validated to stay inside repoDir
-			if err != nil {
-				return nil, err
-			}
-			if f.Decrypt == "age" {
-				slog.Debug("decrypting age secret", "id", def.ID, "source", path)
-				f.Sensitive = true
-				plain, err := secret.Decrypt(raw, ageKeyPath)
-				if err != nil {
-					return nil, fmt.Errorf("decrypt %s: %w", f.Source, err)
-				}
-				f.SetContent(plain)
-			} else {
-				slog.Debug("rendering template", "id", def.ID, "source", path)
-				rendered, err := executeTemplate(filepath.Base(path), path, string(raw), facts)
-				if err != nil {
-					return nil, err
-				}
-				f.SetContent([]byte(rendered))
-			}
-		}
 		chosen = &f
+		fields = []*string{&f.Path, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.Decrypt}
 	case def.Exec != nil:
 		e := *def.Exec
 		if def.ID != "" {
 			e.IDField = def.ID
 		}
-		if err := renderFields(tmplName, facts, &e.Command, &e.OnlyIf, &e.Unless, &e.Creates); err != nil {
-			return nil, err
-		}
 		chosen = &e
+		fields = []*string{&e.Command, &e.OnlyIf, &e.Unless, &e.Creates}
 	case def.Service != nil:
 		s := *def.Service
 		if def.ID != "" {
 			s.IDField = def.ID
 		}
-		if err := renderFields(tmplName, facts, &s.Name); err != nil {
-			return nil, err
-		}
 		chosen = &s
+		fields = []*string{&s.Name}
 	case def.Pkg != nil:
 		p := *def.Pkg
 		if def.ID != "" {
@@ -523,33 +487,56 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		if len(p.Names) > 0 {
 			p.Names = append([]string(nil), p.Names...)
 		}
-		if err := renderFields(tmplName, facts, &p.Name); err != nil {
-			return nil, err
-		}
-		for i := range p.Names {
-			if err := renderFields(tmplName, facts, &p.Names[i]); err != nil {
-				return nil, err
-			}
-		}
 		chosen = &p
+		fields = make([]*string, 0, 1+len(p.Names))
+		fields = append(fields, &p.Name)
+		for i := range p.Names {
+			fields = append(fields, &p.Names[i])
+		}
 	case def.GitHubRelease != nil:
 		g := *def.GitHubRelease
 		if def.ID != "" {
 			g.IDField = def.ID
 		}
-		if err := renderFields(tmplName, facts, &g.Repo, &g.Version, &g.Asset, &g.Checksums, &g.Binary, &g.Dest, &g.VersionFile); err != nil {
-			return nil, err
-		}
 		chosen = &g
+		fields = []*string{&g.Repo, &g.Version, &g.Asset, &g.Checksums, &g.Binary, &g.Dest, &g.VersionFile}
 	case def.Compose != nil:
 		c := *def.Compose
 		if def.ID != "" {
 			c.IDField = def.ID
 		}
-		if err := renderFields(tmplName, facts, &c.File, &c.EnvFile); err != nil {
+		chosen = &c
+		fields = []*string{&c.File, &c.EnvFile}
+	}
+
+	if err := renderFields(def.ID, facts, fields...); err != nil {
+		return nil, err
+	}
+	if f, ok := chosen.(*resource.File); ok && f.Source != "" {
+		path, err := resolveSourcePath(repoDir, baseDir, f.Source)
+		if err != nil {
 			return nil, err
 		}
-		chosen = &c
+		raw, err := os.ReadFile(path) //nolint:gosec // path is validated to stay inside repoDir
+		if err != nil {
+			return nil, err
+		}
+		if f.Decrypt == "age" {
+			slog.Debug("decrypting age secret", "id", def.ID, "source", path)
+			f.Sensitive = true
+			plain, err := secret.Decrypt(raw, ageKeyPath)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt %s: %w", f.Source, err)
+			}
+			f.SetContent(plain)
+		} else {
+			slog.Debug("rendering template", "id", def.ID, "source", path)
+			rendered, err := executeTemplate(filepath.Base(path), path, string(raw), facts)
+			if err != nil {
+				return nil, err
+			}
+			f.SetContent([]byte(rendered))
+		}
 	}
 	return chosen, chosen.Validate()
 }
