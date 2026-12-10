@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/dowhaus/gofig/compare/v0.11.1...v0.12.0) (2026-12-10)
+
+
+### Features
+
+* **config:** render Go templates in resource YAML fields ([#46](https://github.com/dowhaus/gofig/issues/46)) ([779c623](https://github.com/dowhaus/gofig/commit/779c6238ece55fbeba5fa424ddf5b9cb32f74131))
+
 ## [0.11.1](https://github.com/dowhaus/gofig/compare/v0.11.0...v0.11.1) (2026-12-10)
 
 
