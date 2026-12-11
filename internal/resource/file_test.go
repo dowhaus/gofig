@@ -283,3 +283,24 @@ func TestFileBackup(t *testing.T) {
 		t.Fatalf("entries = %+v, %v", entries, err)
 	}
 }
+
+type badIDLookup struct{}
+
+func (badIDLookup) Lookup(string) (*user.User, error) { return &user.User{Uid: "not-a-uid"}, nil }
+func (badIDLookup) LookupGroup(string) (*user.Group, error) {
+	return &user.Group{Gid: "not-a-gid"}, nil
+}
+
+func TestFileApplyInvalidNumericIDs(t *testing.T) {
+	f := &resource.File{Path: filepath.Join(t.TempDir(), "u"), Content: "x", Owner: "someone", Lookup: badIDLookup{}}
+	f.SetContent([]byte("x"))
+	if changed, err := f.Apply(context.Background()); err == nil || !changed || !strings.Contains(err.Error(), "parse uid") {
+		t.Fatalf("expected parse uid error, got changed=%v err=%v", changed, err)
+	}
+
+	g := &resource.File{Path: filepath.Join(t.TempDir(), "g"), Content: "x", Group: "somegroup", Lookup: badIDLookup{}}
+	g.SetContent([]byte("x"))
+	if changed, err := g.Apply(context.Background()); err == nil || !changed || !strings.Contains(err.Error(), "parse gid") {
+		t.Fatalf("expected parse gid error, got changed=%v err=%v", changed, err)
+	}
+}

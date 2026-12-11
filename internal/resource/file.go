@@ -3,6 +3,7 @@ package resource
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -38,6 +39,17 @@ func (osFileFS) CreateTemp(dir, pattern string) (TempFile, error) {
 }
 func (osFileFS) Rename(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
 
+// IDLookup resolves user and group names for file ownership changes.
+type IDLookup interface {
+	Lookup(username string) (*user.User, error)
+	LookupGroup(name string) (*user.Group, error)
+}
+
+type osIDLookup struct{}
+
+func (osIDLookup) Lookup(username string) (*user.User, error)   { return user.Lookup(username) }
+func (osIDLookup) LookupGroup(name string) (*user.Group, error) { return user.LookupGroup(name) }
+
 // File manages the full contents, mode, and ownership of a target file.
 type File struct {
 	IDField   string `yaml:"id"`
@@ -53,6 +65,8 @@ type File struct {
 
 	// FS overrides atomic temp-file operations; nil uses the OS filesystem.
 	FS FileFS `yaml:"-"`
+	// Lookup overrides user/group name resolution; nil uses os/user.
+	Lookup IDLookup `yaml:"-"`
 
 	body []byte // rendered by the config loader
 }
@@ -62,6 +76,13 @@ func (f *File) fsys() FileFS {
 		return f.FS
 	}
 	return osFileFS{}
+}
+
+func (f *File) idLookup() IDLookup {
+	if f.Lookup != nil {
+		return f.Lookup
+	}
+	return osIDLookup{}
 }
 
 func (f *File) ID() string {
@@ -165,16 +186,13 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if err := tmp.Chmod(mode.Perm()); err != nil {
-		_ = tmp.Close()
-		return false, err
+		return false, errors.Join(err, tmp.Close())
 	}
 	if _, err := tmp.Write(f.body); err != nil {
-		_ = tmp.Close()
-		return false, err
+		return false, errors.Join(err, tmp.Close())
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return false, err
+		return false, errors.Join(err, tmp.Close())
 	}
 	if err := tmp.Close(); err != nil {
 		return false, err
@@ -186,19 +204,26 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 
 	if f.Owner != "" || f.Group != "" {
 		uid, gid := -1, -1
+		lookup := f.idLookup()
 		if f.Owner != "" {
-			u, err := user.Lookup(f.Owner)
+			u, err := lookup.Lookup(f.Owner)
 			if err != nil {
 				return true, err
 			}
-			uid, _ = strconv.Atoi(u.Uid)
+			uid, err = parseUnixID("uid", u.Uid)
+			if err != nil {
+				return true, err
+			}
 		}
 		if f.Group != "" {
-			g, err := user.LookupGroup(f.Group)
+			g, err := lookup.LookupGroup(f.Group)
 			if err != nil {
 				return true, err
 			}
-			gid, _ = strconv.Atoi(g.Gid)
+			gid, err = parseUnixID("gid", g.Gid)
+			if err != nil {
+				return true, err
+			}
 		}
 		if err := os.Chown(f.Path, uid, gid); err != nil {
 			return true, err
@@ -242,4 +267,12 @@ func (f *File) Diff(_ context.Context) (string, error) {
 		return fmt.Sprintf("--- %s\n+++ %s\nbinary files differ", oldName, f.Path), nil
 	}
 	return unifiedDiff(oldName, f.Path, got, f.body), nil
+}
+
+func parseUnixID(kind, raw string) (int, error) {
+	id, err := strconv.Atoi(raw)
+	if err != nil {
+		return -1, fmt.Errorf("parse %s %q: %w", kind, raw, err)
+	}
+	return id, nil
 }
