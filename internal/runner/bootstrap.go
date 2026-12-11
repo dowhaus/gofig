@@ -87,19 +87,20 @@ func (r *Runner) ensureBasePackages(ctx context.Context) error {
 		return fmt.Errorf("install base packages with %s: %w", pm.bin, err)
 	}
 	if pm.bin == "synopkg" {
-		prependPath(synologyGitDir)
+		r.prependPath(synologyGitDir)
 	}
 	r.summary.AddLinef("installed base packages via %s: %s", pm.bin, strings.Join(pm.packages, " "))
 	return nil
 }
 
-func prependPath(dir string) {
-	cur := os.Getenv("PATH")
-	if cur == "" {
-		_ = os.Setenv("PATH", dir)
-		return
+func (r *Runner) prependPath(dir string) {
+	next := dir
+	if cur := os.Getenv("PATH"); cur != "" {
+		next = dir + string(os.PathListSeparator) + cur
 	}
-	_ = os.Setenv("PATH", dir+string(os.PathListSeparator)+cur)
+	if err := r.setenv("PATH", next); err != nil {
+		slog.Debug("update PATH failed", "dir", dir, "err", err)
+	}
 }
 
 func (r *Runner) detectPkgManager() (pkgManager, bool) {

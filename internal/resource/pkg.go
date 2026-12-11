@@ -117,7 +117,8 @@ func (p *Pkg) missingPackages(ctx context.Context, d pkgDriver) ([]string, error
 			}
 			continue
 		}
-		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			slog.Debug("package check exited non-zero", "package", name, "code", exitErr.ExitCode())
 			missing = append(missing, name)
 			continue
 		}

@@ -779,4 +779,21 @@ func TestInitBasePackages(t *testing.T) {
 			t.Fatalf("expected synology git bin prepended to PATH, got %q", os.Getenv("PATH"))
 		}
 	}
+
+	// 8. Setenv failure during synopkg PATH prepend is logged without aborting bootstrap.
+	s = newSummary()
+	r, err = runner.New(filepath.Join(base, "cfg8_setenv"), filepath.Join(base, "b8_setenv"), "",
+		runner.WithUpdate(true),
+		runner.WithSummary(s),
+		runner.WithGit(&fakeGit{}),
+		runner.WithLookPath(missingBin("synopkg")),
+		runner.WithCommandRunner(func(_ context.Context, _ string, _ ...string) error { return nil }),
+		runner.WithSetenv(func(string, string) error { return errors.New("setenv failed") }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Init(context.Background(), upstream); err != nil {
+		t.Fatalf("expected synopkg init with failing setenv to succeed: %v", err)
+	}
 }

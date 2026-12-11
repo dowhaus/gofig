@@ -126,6 +126,7 @@ type Runner struct {
 	updater      Updater
 	lookPath     func(string) (string, error)
 	runCmd       func(context.Context, string, ...string) error
+	setenv       func(string, string) error
 }
 
 // Option configures a Runner.
@@ -231,6 +232,15 @@ func WithCommandRunner(fn func(context.Context, string, ...string) error) Option
 	}
 }
 
+// WithSetenv overrides os.Setenv used by bootstrap PATH setup.
+func WithSetenv(fn func(key, value string) error) Option {
+	return func(r *Runner) {
+		if fn != nil {
+			r.setenv = fn
+		}
+	}
+}
+
 // New constructs a Runner. The config and bucket paths are required.
 func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error) {
 	if configDir == "" {
@@ -254,6 +264,7 @@ func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error)
 		updater:      upgrade.New(),
 		lookPath:     exec.LookPath,
 		runCmd:       defaultRunCmd,
+		setenv:       os.Setenv,
 	}
 	for _, opt := range opts {
 		if opt != nil {

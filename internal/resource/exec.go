@@ -58,7 +58,8 @@ func conditionExit(ctx context.Context, script string) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if _, ok := errors.AsType[*exec.ExitError](err); ok {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		slog.Debug("exec guard exited non-zero", "code", exitErr.ExitCode())
 		return false, nil
 	}
 	return false, err

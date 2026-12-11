@@ -217,8 +217,7 @@ func writeExecutableAtomic(dest string, data []byte) error {
 		return err
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
+		return errors.Join(err, os.Remove(tmpPath))
 	}
 	return nil
 }

@@ -49,7 +49,8 @@ func systemctlStatus(_ []byte, err error) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if _, ok := errors.AsType[*exec.ExitError](err); ok {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		slog.Debug("systemctl status exited non-zero", "code", exitErr.ExitCode())
 		return false, nil
 	}
 	return false, err
