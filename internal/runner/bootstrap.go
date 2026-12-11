@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 )
+
+const synologyGitDir = "/var/packages/Git/target/bin"
 
 type pkgManager struct {
 	bin      string
@@ -36,6 +39,11 @@ var basePkgManagers = []pkgManager{
 		bin:      "yum",
 		install:  []string{"install", "-y"},
 		packages: []string{"ca-certificates", "curl", "git", "age", "openssh-clients", "sudo"},
+	},
+	{
+		bin:      "synopkg",
+		install:  []string{"install_from_server"},
+		packages: []string{"Git"},
 	},
 }
 
@@ -78,8 +86,20 @@ func (r *Runner) ensureBasePackages(ctx context.Context) error {
 	if err := r.runCmd(ctx, pm.bin, args...); err != nil {
 		return fmt.Errorf("install base packages with %s: %w", pm.bin, err)
 	}
+	if pm.bin == "synopkg" {
+		prependPath(synologyGitDir)
+	}
 	r.summary.AddLinef("installed base packages via %s: %s", pm.bin, strings.Join(pm.packages, " "))
 	return nil
+}
+
+func prependPath(dir string) {
+	cur := os.Getenv("PATH")
+	if cur == "" {
+		_ = os.Setenv("PATH", dir)
+		return
+	}
+	_ = os.Setenv("PATH", dir+string(os.PathListSeparator)+cur)
 }
 
 func (r *Runner) detectPkgManager() (pkgManager, bool) {
