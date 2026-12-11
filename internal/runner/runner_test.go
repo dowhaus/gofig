@@ -750,4 +750,33 @@ func TestInitBasePackages(t *testing.T) {
 	if err := r.Init(context.Background(), upstream); err != nil {
 		t.Fatalf("expected default command runner to succeed: %v", err)
 	}
+
+	// 7. synopkg installs Git and adds Synology's Git bin dir to PATH (empty and non-empty PATH).
+	for i, startPath := range []string{"", "/usr/bin"} {
+		t.Setenv("PATH", startPath)
+		var synoCalls []string
+		s = newSummary()
+		r, err = runner.New(filepath.Join(base, fmt.Sprintf("cfg8_%d", i)), filepath.Join(base, fmt.Sprintf("b8_%d", i)), "",
+			runner.WithUpdate(true),
+			runner.WithSummary(s),
+			runner.WithGit(&fakeGit{}),
+			runner.WithLookPath(missingBin("synopkg")),
+			runner.WithCommandRunner(func(_ context.Context, name string, args ...string) error {
+				synoCalls = append(synoCalls, name+" "+strings.Join(args, " "))
+				return nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Init(context.Background(), upstream); err != nil {
+			t.Fatalf("expected synopkg init to succeed: %v", err)
+		}
+		if len(synoCalls) != 1 || synoCalls[0] != "synopkg install_from_server Git" {
+			t.Fatalf("unexpected synopkg calls: %v", synoCalls)
+		}
+		if !strings.HasPrefix(os.Getenv("PATH"), "/var/packages/Git/target/bin") {
+			t.Fatalf("expected synology git bin prepended to PATH, got %q", os.Getenv("PATH"))
+		}
+	}
 }
