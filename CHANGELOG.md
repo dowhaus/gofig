@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.0](https://github.com/dowhaus/gofig/compare/v0.12.0...v0.13.0) (2026-12-11)
+
+
+### Features
+
+* **bootstrap:** install Synology Git Server via synopkg when git is missing ([#49](https://github.com/dowhaus/gofig/issues/49)) ([d479c0a](https://github.com/dowhaus/gofig/commit/d479c0a0ef861da48c6310014686e264ab1c594d))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/dowhaus/apprun to v0.7.0 ([#51](https://github.com/dowhaus/gofig/issues/51)) ([02140a2](https://github.com/dowhaus/gofig/commit/02140a28f7c6636fcfec1d7d672cb300d27abcea))
+* **lint:** handle errors explicitly without blank assignments ([#52](https://github.com/dowhaus/gofig/issues/52)) ([bcdac5f](https://github.com/dowhaus/gofig/commit/bcdac5ff8e95edd281c6e41625dfaef49cb94a44))
+
 ## [0.12.0](https://github.com/dowhaus/gofig/compare/v0.11.1...v0.12.0) (2026-12-10)
 
 
