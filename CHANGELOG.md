@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.1](https://github.com/dowhaus/gofig/compare/v0.13.0...v0.13.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/dowhaus/appconf to v0.1.2 ([#53](https://github.com/dowhaus/gofig/issues/53)) ([75daa77](https://github.com/dowhaus/gofig/commit/75daa770ca71b2e91d9a37b93d262524dcd70d15))
+* **deps:** update module github.com/dowhaus/apprun to v0.7.1 ([#54](https://github.com/dowhaus/gofig/issues/54)) ([05e5a85](https://github.com/dowhaus/gofig/commit/05e5a85dec1b49f583800e9d291c5eb371474d05))
+
 ## [0.13.0](https://github.com/dowhaus/gofig/compare/v0.12.0...v0.13.0) (2026-12-11)
 
 
