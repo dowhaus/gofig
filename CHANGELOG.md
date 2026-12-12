@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/dowhaus/gofig/compare/v0.13.1...v0.13.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/dowhaus/apprun to v0.7.2 ([#56](https://github.com/dowhaus/gofig/issues/56)) ([de72abd](https://github.com/dowhaus/gofig/commit/de72abdfb4bc495493931289bcd02508410ffd99))
+
 ## [0.13.1](https://github.com/dowhaus/gofig/compare/v0.13.0...v0.13.1) (2026-12-11)
 
 
