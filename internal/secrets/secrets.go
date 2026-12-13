@@ -338,14 +338,33 @@ func loadIndex(repoDir string) (Index, error) {
 }
 
 func writeIndex(repoDir string, p *Plan, update bool) error {
-	idx := Index{Secrets: map[string]IndexEntry{}}
+	var buf bytes.Buffer
+	buf.WriteString(indexHeader)
+	buf.WriteString("secrets:")
+	hasEntries := false
 	for _, e := range p.Entries {
-		if e.Exists {
-			idx.Secrets[e.Path] = IndexEntry{Hosts: slices.Clone(e.Hosts), Fingerprint: e.Fingerprint}
+		if !e.Exists {
+			continue
 		}
+		if !hasEntries {
+			buf.WriteByte('\n')
+			hasEntries = true
+		}
+		fmt.Fprintf(&buf, "  %s:\n", e.Path)
+		if len(e.Hosts) == 0 {
+			buf.WriteString("    hosts: []\n")
+		} else {
+			buf.WriteString("    hosts:\n")
+			for _, h := range e.Hosts {
+				fmt.Fprintf(&buf, "      - %s\n", h)
+			}
+		}
+		fmt.Fprintf(&buf, "    fingerprint: %s\n", e.Fingerprint)
 	}
-	b, _ := yaml.Marshal(idx) //nolint:errcheck // Index only contains map[string]IndexEntry of strings
-	want := append([]byte(indexHeader), b...)
+	if !hasEntries {
+		buf.WriteString(" {}\n")
+	}
+	want := buf.Bytes()
 	full := filepath.Join(repoDir, filepath.FromSlash(IndexPath))
 	if cur, err := os.ReadFile(full); err == nil && bytes.Equal(cur, want) { //nolint:gosec // fixed repo path
 		return nil

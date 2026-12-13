@@ -398,4 +398,15 @@ func TestIOAndPermissionErrors(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected MkdirAll error in writeAtomic")
 	}
+
+	// Sync on repo with no .age files (only a missing referenced secret) writes `secrets: {}` index.
+	emptyRepo := t.TempDir()
+	write(t, emptyRepo, "gofig.yaml", "version: 1\n")
+	write(t, emptyRepo, "secrets/admins.txt", "age1pq1x\n")
+	write(t, emptyRepo, "roles/r/role.yaml", "resources:\n  - id: m\n    file:\n      path: /m\n      source: secrets/missing.age\n      decrypt: age\n")
+	pubEmpty, _, _ := secret.EnsureKey(filepath.Join(t.TempDir(), "k"))
+	write(t, emptyRepo, "hosts/h.yaml", "age_pubkey: "+pubEmpty+"\nroles: [r]\n")
+	if _, err := secrets.Sync(emptyRepo, secrets.SyncOptions{Update: true}); err == nil {
+		t.Fatal("expected missing secret problem")
+	}
 }
