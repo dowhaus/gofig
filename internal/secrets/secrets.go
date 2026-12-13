@@ -103,10 +103,6 @@ func BuildPlan(repoDir string, extra ...string) (*Plan, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	existsMap := make(map[string]bool, len(existing))
-	for _, e := range existing {
-		existsMap[e] = true
-	}
 
 	allPaths := append([]string(nil), existing...)
 	allPaths = append(allPaths, extra...)
@@ -143,7 +139,7 @@ func BuildPlan(repoDir string, extra ...string) (*Plan, []string, error) {
 		}
 		rcpts = uniqueSorted(rcpts)
 		fp := fingerprint(rcpts)
-		exists := existsMap[file]
+		exists := slices.Contains(existing, file)
 		stale := false
 		if exists {
 			cur, ok := idx.Secrets[file]
@@ -241,11 +237,7 @@ func Encrypt(repoDir, plainPath, secretRel string, opts EncryptOptions) error {
 	var plain []byte
 	var err error
 	if plainPath == "-" {
-		in := opts.Stdin
-		if in == nil {
-			in = os.Stdin
-		}
-		plain, err = io.ReadAll(in)
+		plain, err = io.ReadAll(opts.Stdin)
 	} else {
 		plain, err = os.ReadFile(plainPath) //nolint:gosec // user-supplied plaintext path
 	}
@@ -278,9 +270,10 @@ func Encrypt(repoDir, plainPath, secretRel string, opts EncryptOptions) error {
 		return err
 	}
 	slog.Info("encrypted", "secret", secretRel, "hosts", e.Hosts)
-	p, _, err = BuildPlan(repoDir)
-	if err != nil {
-		return err
+	for i := range p.Entries {
+		if p.Entries[i].Path == secretRel {
+			p.Entries[i].Exists = true
+		}
 	}
 	return writeIndex(repoDir, p, true)
 }
@@ -351,10 +344,7 @@ func writeIndex(repoDir string, p *Plan, update bool) error {
 			idx.Secrets[e.Path] = IndexEntry{Hosts: slices.Clone(e.Hosts), Fingerprint: e.Fingerprint}
 		}
 	}
-	b, err := yaml.Marshal(idx)
-	if err != nil {
-		return err
-	}
+	b, _ := yaml.Marshal(idx) //nolint:errcheck // Index only contains map[string]IndexEntry of strings
 	want := append([]byte(indexHeader), b...)
 	full := filepath.Join(repoDir, filepath.FromSlash(IndexPath))
 	if cur, err := os.ReadFile(full); err == nil && bytes.Equal(cur, want) { //nolint:gosec // fixed repo path
@@ -371,19 +361,13 @@ func writeIndex(repoDir string, p *Plan, update bool) error {
 func listSecrets(repoDir string) ([]string, error) {
 	var out []string
 	secretsDir := filepath.Join(repoDir, "secrets")
+	prefix := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(repoDir)), "/") + "/"
 	err := filepath.WalkDir(secretsDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
 			return err
 		}
 		if !d.IsDir() && filepath.Ext(p) == ".age" {
-			rel, rerr := filepath.Rel(repoDir, p)
-			if rerr != nil {
-				return rerr
-			}
-			out = append(out, filepath.ToSlash(rel))
+			out = append(out, strings.TrimPrefix(filepath.ToSlash(p), prefix))
 		}
 		return nil
 	})

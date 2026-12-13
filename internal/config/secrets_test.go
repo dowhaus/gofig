@@ -72,3 +72,55 @@ resources:
 		t.Fatalf("host b: %+v", got[1])
 	}
 }
+
+func TestHostSecretsNonSecretResourcesAndErrors(t *testing.T) {
+	// Non-file resources, inline files, and non-age templates are ignored.
+	root := t.TempDir()
+	writeSecretTestFile(t, root, "gofig.yaml", "version: 1\n")
+	writeSecretTestFile(t, root, "roles/r/role.yaml", `resources:
+  - id: inline
+    file:
+      path: /etc/motd
+      content: hi
+  - id: tmpl
+    file:
+      path: /etc/cfg
+      source: cfg.tmpl
+`)
+	writeSecretTestFile(t, root, "hosts/h.yaml", "roles: [r]\n")
+	got, err := config.HostSecrets(root)
+	if err != nil || len(got) != 1 || len(got[0].Paths) != 0 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+
+	// Missing gofig.yaml.
+	if _, err := config.HostSecrets(t.TempDir()); err == nil {
+		t.Fatal("expected error for missing gofig.yaml")
+	}
+
+	// Undefined role.
+	r2 := t.TempDir()
+	writeSecretTestFile(t, r2, "gofig.yaml", "version: 1\n")
+	writeSecretTestFile(t, r2, "hosts/h.yaml", "roles: [missing]\n")
+	if _, err := config.HostSecrets(r2); err == nil {
+		t.Fatal("expected error for undefined role")
+	}
+
+	// Bad when in role, missing template var in role, escaping source in host.
+	for _, tc := range []struct {
+		role string
+		host string
+	}{
+		{"resources:\n  - id: x\n    when: bad\n    file:\n      path: /a\n      source: s.age\n      decrypt: age\n", "roles: [r]\n"},
+		{"resources:\n  - id: x\n    file:\n      path: /a\n      source: \"{{.Vars.nope}}\"\n      decrypt: age\n", "roles: [r]\n"},
+		{"resources: []\n", "roles: [r]\nresources:\n  - id: x\n    file:\n      path: /a\n      source: /etc/passwd\n      decrypt: age\n"},
+	} {
+		d := t.TempDir()
+		writeSecretTestFile(t, d, "gofig.yaml", "version: 1\n")
+		writeSecretTestFile(t, d, "roles/r/role.yaml", tc.role)
+		writeSecretTestFile(t, d, "hosts/h.yaml", tc.host)
+		if _, err := config.HostSecrets(d); err == nil {
+			t.Fatalf("expected error for %+v", tc)
+		}
+	}
+}

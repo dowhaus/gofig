@@ -53,25 +53,31 @@ func EnsureKeyWithGenerator(path string, gen func() (*age.HybridIdentity, error)
 
 // Encrypt encrypts plaintext to the given post-quantum age recipient public keys.
 func Encrypt(plaintext []byte, recipients []string) ([]byte, error) {
+	var out bytes.Buffer
+	if err := EncryptTo(&out, plaintext, recipients); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// EncryptTo writes age ciphertext for plaintext encrypted to the given
+// post-quantum age recipient public keys.
+func EncryptTo(dst io.Writer, plaintext []byte, recipients []string) error {
 	if len(recipients) == 0 {
-		return nil, errors.New("no age recipients provided")
+		return errors.New("no age recipients provided")
 	}
 	rcpts, err := age.ParsePostQuantumRecipients(strings.NewReader(strings.Join(recipients, "\n")))
 	if err != nil {
-		return nil, fmt.Errorf("parse age recipients: %w", err)
+		return fmt.Errorf("parse age recipients: %w", err)
 	}
-	var out bytes.Buffer
-	w, err := age.Encrypt(&out, rcpts...)
+	w, err := age.Encrypt(dst, rcpts...)
 	if err != nil {
-		return nil, fmt.Errorf("encrypt age payload: %w", err)
+		return fmt.Errorf("encrypt age payload: %w", err)
 	}
 	if _, err := w.Write(plaintext); err != nil {
-		return nil, fmt.Errorf("write age payload: %w", err)
+		return fmt.Errorf("write age payload: %w", err)
 	}
-	if err := w.Close(); err != nil {
-		return nil, fmt.Errorf("close age payload: %w", err)
-	}
-	return out.Bytes(), nil
+	return w.Close()
 }
 
 // Decrypt decrypts binary or ASCII-armored age ciphertext using the identities in keyPath.

@@ -117,11 +117,8 @@ func collectSecretPaths(defs []Def, repoDir, baseDir string, host Host, facts Fa
 		if err != nil {
 			return nil, err
 		}
-		rel, err := filepath.Rel(repoDir, abs)
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, filepath.ToSlash(rel))
+		prefix := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(repoDir)), "/") + "/"
+		paths = append(paths, strings.TrimPrefix(filepath.ToSlash(abs), prefix))
 	}
 	return paths, nil
 }

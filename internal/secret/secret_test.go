@@ -228,4 +228,23 @@ func TestEncryptRoundTrip(t *testing.T) {
 	if _, err := secret.Encrypt(want, []string{"not-a-key"}); err == nil {
 		t.Fatal("expected error with invalid recipient")
 	}
+	big := bytes.Repeat([]byte("a"), 200*1024)
+	for n := range 50 {
+		if err := secret.EncryptTo(&failWriter{after: n}, big, []string{pub1}); err == nil {
+			if n == 0 {
+				t.Fatal("expected error for after=0")
+			}
+			break
+		}
+	}
+}
+
+type failWriter struct{ after int }
+
+func (f *failWriter) Write(p []byte) (int, error) {
+	if f.after <= 0 {
+		return 0, errors.New("write failed")
+	}
+	f.after--
+	return len(p), nil
 }
