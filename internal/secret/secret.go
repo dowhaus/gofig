@@ -50,6 +50,29 @@ func EnsureKeyWithGenerator(path string, gen func() (*age.HybridIdentity, error)
 	return pub, true, nil
 }
 
+// Encrypt encrypts plaintext to the given age recipient public keys.
+func Encrypt(plaintext []byte, recipients []string) ([]byte, error) {
+	if len(recipients) == 0 {
+		return nil, fmt.Errorf("no age recipients provided")
+	}
+	rcpts, err := age.ParseRecipients(strings.NewReader(strings.Join(recipients, "\n")))
+	if err != nil {
+		return nil, fmt.Errorf("parse age recipients: %w", err)
+	}
+	var out bytes.Buffer
+	w, err := age.Encrypt(&out, rcpts...)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt age payload: %w", err)
+	}
+	if _, err := w.Write(plaintext); err != nil {
+		return nil, fmt.Errorf("write age payload: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return nil, fmt.Errorf("close age payload: %w", err)
+	}
+	return out.Bytes(), nil
+}
+
 // Decrypt decrypts binary or ASCII-armored age ciphertext using the identities in keyPath.
 func Decrypt(ciphertext []byte, keyPath string) ([]byte, error) {
 	rawKey, err := os.ReadFile(keyPath) //nolint:gosec // keyPath is the configured host age identity path

@@ -28,6 +28,7 @@ type Spec struct {
 
 type Host struct {
 	ID        string         `yaml:"id"`
+	AgePubkey string         `yaml:"age_pubkey"`
 	Roles     []RoleRef      `yaml:"roles"`
 	Vars      map[string]any `yaml:"vars"`
 	Resources []Def          `yaml:"resources"`
@@ -140,23 +141,8 @@ func Load(repoDir, identityPath string, opts ...Option) ([]resource.Resource, er
 		}
 	}
 	slog.Debug("loading config", "repo_dir", repoDir, "identity_path", identityPath)
-	raw, err := os.ReadFile(filepath.Join(repoDir, "gofig.yaml")) //nolint:gosec // repoDir is the configured gofig repo
+	spec, roles, err := loadAll(repoDir)
 	if err != nil {
-		return nil, err
-	}
-	var spec Spec
-	if err := yaml.Unmarshal(raw, &spec); err != nil {
-		return nil, fmt.Errorf("parse gofig.yaml: %w", err)
-	}
-	if spec.Version != 1 {
-		return nil, fmt.Errorf("unsupported config version %d (want 1)", spec.Version)
-	}
-
-	roles, err := loadRoles(repoDir, spec.Roles)
-	if err != nil {
-		return nil, err
-	}
-	if err := loadHosts(repoDir, &spec); err != nil {
 		return nil, err
 	}
 
@@ -366,6 +352,8 @@ func mergeHost(defaults *Host, host Host) Host {
 	resources = append(resources, defaults.Resources...)
 	resources = append(resources, host.Resources...)
 	return Host{
+		ID:        host.ID,
+		AgePubkey: host.AgePubkey,
 		Roles:     roles,
 		Vars:      mergeVars(defaults.Vars, host.Vars),
 		Resources: resources,

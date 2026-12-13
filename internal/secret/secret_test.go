@@ -196,3 +196,36 @@ func TestDecryptBinaryArmoredAndErrors(t *testing.T) {
 		t.Fatal("expected corrupted payload error")
 	}
 }
+
+func TestEncryptRoundTrip(t *testing.T) {
+	k1 := filepath.Join(t.TempDir(), "k1.key")
+	k2 := filepath.Join(t.TempDir(), "k2.key")
+	pub1, _, err := secret.EnsureKey(k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub2, _, err := secret.EnsureKey(k2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("TOKEN=abc123\n")
+	ct, err := secret.Encrypt(want, []string{pub1, pub2})
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	for _, k := range []string{k1, k2} {
+		got, err := secret.Decrypt(ct, k)
+		if err != nil {
+			t.Fatalf("Decrypt(%s): %v", k, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	if _, err := secret.Encrypt(want, nil); err == nil {
+		t.Fatal("expected error with empty recipients")
+	}
+	if _, err := secret.Encrypt(want, []string{"not-a-key"}); err == nil {
+		t.Fatal("expected error with invalid recipient")
+	}
+}
