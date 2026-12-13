@@ -23,6 +23,7 @@ func RootCmd(c *apprun.Cmd) func() error {
 	c.AddSubCommand("revert", "restore a filebucket entry to a target (use -u to write)", revertCmd)
 	c.AddSubCommand("gc", "prune old filebucket entries (use -u to write)", gcCmd)
 	c.AddSubCommand("doctor", "check bootstrap prerequisites", doctorCmd)
+	c.AddSubCommand("secrets", "manage least-privilege age recipients for config repo secrets", secretsCmd)
 	c.AddSubCommand("self-update", "check for or install the latest gofig release (use -u to write)", selfUpdateCmd)
 
 	// No root action: bare `gofig` prints help.

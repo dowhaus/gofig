@@ -3,6 +3,7 @@ package secret
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,6 +49,35 @@ func EnsureKeyWithGenerator(path string, gen func() (*age.HybridIdentity, error)
 		return "", false, err
 	}
 	return pub, true, nil
+}
+
+// Encrypt encrypts plaintext to the given post-quantum age recipient public keys.
+func Encrypt(plaintext []byte, recipients []string) ([]byte, error) {
+	var out bytes.Buffer
+	if err := EncryptTo(&out, plaintext, recipients); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// EncryptTo writes age ciphertext for plaintext encrypted to the given
+// post-quantum age recipient public keys.
+func EncryptTo(dst io.Writer, plaintext []byte, recipients []string) error {
+	if len(recipients) == 0 {
+		return errors.New("no age recipients provided")
+	}
+	rcpts, err := age.ParsePostQuantumRecipients(strings.NewReader(strings.Join(recipients, "\n")))
+	if err != nil {
+		return fmt.Errorf("parse age recipients: %w", err)
+	}
+	w, err := age.Encrypt(dst, rcpts...)
+	if err != nil {
+		return fmt.Errorf("encrypt age payload: %w", err)
+	}
+	if _, err := w.Write(plaintext); err != nil {
+		return fmt.Errorf("write age payload: %w", err)
+	}
+	return w.Close()
 }
 
 // Decrypt decrypts binary or ASCII-armored age ciphertext using the identities in keyPath.
