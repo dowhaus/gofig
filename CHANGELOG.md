@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/dowhaus/gofig/compare/v0.13.2...v0.14.0) (2026-12-13)
+
+
+### Features
+
+* **secrets:** add gofig secrets subcommand for per-host recipient management ([#58](https://github.com/dowhaus/gofig/issues/58)) ([b53b08c](https://github.com/dowhaus/gofig/commit/b53b08cd637f5d6197122ccf4af4bfae1f410c52))
+
 ## [0.13.2](https://github.com/dowhaus/gofig/compare/v0.13.1...v0.13.2) (2026-12-12)
 
 
