@@ -3,6 +3,7 @@ package secret
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -50,12 +51,12 @@ func EnsureKeyWithGenerator(path string, gen func() (*age.HybridIdentity, error)
 	return pub, true, nil
 }
 
-// Encrypt encrypts plaintext to the given age recipient public keys.
+// Encrypt encrypts plaintext to the given post-quantum age recipient public keys.
 func Encrypt(plaintext []byte, recipients []string) ([]byte, error) {
 	if len(recipients) == 0 {
-		return nil, fmt.Errorf("no age recipients provided")
+		return nil, errors.New("no age recipients provided")
 	}
-	rcpts, err := age.ParseRecipients(strings.NewReader(strings.Join(recipients, "\n")))
+	rcpts, err := age.ParsePostQuantumRecipients(strings.NewReader(strings.Join(recipients, "\n")))
 	if err != nil {
 		return nil, fmt.Errorf("parse age recipients: %w", err)
 	}

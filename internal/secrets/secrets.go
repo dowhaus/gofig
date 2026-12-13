@@ -300,7 +300,7 @@ func DefaultIdentity() string {
 	}
 	for _, name := range []string{"keys.txt", "key.txt"} {
 		p := filepath.Join(cfg, "age", name)
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() { //nolint:gosec // fixed candidate path under XDG_CONFIG_HOME/HOME
 			return p
 		}
 	}
@@ -313,7 +313,7 @@ func loadAdmins(repoDir string) ([]string, error) {
 		return nil, err
 	}
 	var keys []string
-	for _, line := range strings.Split(string(b), "\n") {
+	for line := range strings.SplitSeq(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -415,11 +415,11 @@ func uniqueSorted(in []string) []string {
 }
 
 func writeAtomic(full string, b []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 		return err
 	}
 	tmp := full + ".tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
+	if err := os.WriteFile(tmp, b, mode); err != nil { //nolint:gosec // path is inside repoDir
 		return err
 	}
 	return os.Rename(tmp, full)
