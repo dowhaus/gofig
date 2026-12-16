@@ -452,7 +452,7 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 			f.IDField = def.ID
 		}
 		chosen = &f
-		fields = []*string{&f.Path, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.Decrypt}
+		fields = []*string{&f.Path, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.PostReload, &f.Decrypt}
 	case def.Exec != nil:
 		e := *def.Exec
 		if def.ID != "" {

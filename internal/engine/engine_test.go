@@ -462,3 +462,72 @@ func TestApplyRechecksCleanResourceAfterPriorChange(t *testing.T) {
 		t.Fatalf("expected both resources to apply in one run, got %+v", results)
 	}
 }
+
+func TestApplyRunsPostReloadAfterAllPhases(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "order.log")
+
+	f := &resource.File{
+		IDField:    "cfg",
+		Path:       filepath.Join(dir, "cfg.yaml"),
+		Content:    "a: 1\n",
+		Mode:       "0644",
+		PostReload: "printf 'post_reload\\n' >> " + logPath,
+	}
+	f.SetContent([]byte("a: 1\n"))
+	ex := &resource.Exec{
+		IDField: "later",
+		Command: "printf 'exec\\n' >> " + logPath + " && touch " + filepath.Join(dir, "later.done"),
+		Creates: filepath.Join(dir, "later.done"),
+	}
+
+	e := &engine.Engine{}
+	rs := []resource.Resource{f, ex}
+	changes, err := e.Plan(context.Background(), rs)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if _, err := e.Apply(context.Background(), rs, changes, "run-1", true); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	got, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	if string(got) != "exec\npost_reload\n" {
+		t.Fatalf("order = %q, want %q", string(got), "exec\npost_reload\n")
+	}
+
+	// Clean re-run must not fire post_reload.
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = e.Plan(context.Background(), rs)
+	if err != nil {
+		t.Fatalf("plan 2: %v", err)
+	}
+	if _, err := e.Apply(context.Background(), rs, changes, "run-2", true); err != nil {
+		t.Fatalf("apply 2: %v", err)
+	}
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("expected post_reload skipped when clean, stat err=%v", err)
+	}
+
+	// PostReload error is returned by Apply.
+	fFail := &resource.File{
+		IDField:    "fail",
+		Path:       filepath.Join(dir, "fail.yaml"),
+		Content:    "b: 2\n",
+		Mode:       "0644",
+		PostReload: "exit 1",
+	}
+	fFail.SetContent([]byte("b: 2\n"))
+	changes, err = e.Plan(context.Background(), []resource.Resource{fFail})
+	if err != nil {
+		t.Fatalf("plan 3: %v", err)
+	}
+	if _, err := e.Apply(context.Background(), []resource.Resource{fFail}, changes, "run-3", true); err == nil {
+		t.Fatal("expected post_reload error from Apply")
+	}
+}

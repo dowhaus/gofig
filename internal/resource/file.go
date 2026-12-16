@@ -52,16 +52,17 @@ func (osIDLookup) LookupGroup(name string) (*user.Group, error) { return user.Lo
 
 // File manages the full contents, mode, and ownership of a target file.
 type File struct {
-	IDField   string `yaml:"id"`
-	Path      string `yaml:"path"`
-	Source    string `yaml:"source"`  // repo-relative template path
-	Content   string `yaml:"content"` // inline content (exactly one of source/content)
-	Mode      string `yaml:"mode"`    // octal string, e.g. "0644"
-	Owner     string `yaml:"owner"`
-	Group     string `yaml:"group"`
-	Reload    string `yaml:"reload"`    // shell command, only when changed
-	Decrypt   string `yaml:"decrypt"`   // optional: "age"
-	Sensitive bool   `yaml:"sensitive"` // redact diffs (still backed up to the root-only filebucket)
+	IDField    string `yaml:"id"`
+	Path       string `yaml:"path"`
+	Source     string `yaml:"source"`  // repo-relative template path
+	Content    string `yaml:"content"` // inline content (exactly one of source/content)
+	Mode       string `yaml:"mode"`    // octal string, e.g. "0644"
+	Owner      string `yaml:"owner"`
+	Group      string `yaml:"group"`
+	Reload     string `yaml:"reload"`      // shell command, only when changed
+	PostReload string `yaml:"post_reload"` // shell command deferred until all phases finish
+	Decrypt    string `yaml:"decrypt"`     // optional: "age"
+	Sensitive  bool   `yaml:"sensitive"`   // redact diffs (still backed up to the root-only filebucket)
 
 	// FS overrides atomic temp-file operations; nil uses the OS filesystem.
 	FS FileFS `yaml:"-"`
@@ -231,14 +232,31 @@ func (f *File) Apply(ctx context.Context) (bool, error) {
 	}
 
 	if f.Reload != "" {
-		slog.Info("running reload command", "path", f.Path, "reload", f.Reload)
-		cmd := exec.CommandContext(ctx, "sh", "-c", f.Reload) //nolint:gosec // reload command is declared in managed config
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return true, fmt.Errorf("reload failed for %s: %w: %s",
-				f.ID(), err, strings.TrimSpace(string(out)))
+		if err := runShellHook(ctx, "reload", f.ID(), f.Path, f.Reload); err != nil {
+			return true, err
 		}
 	}
 	return true, nil
+}
+
+// RunPostReload executes PostReload when configured. The engine invokes it
+// after all phases finish applying so disruptive restarts do not break later
+// resources in the same run.
+func (f *File) RunPostReload(ctx context.Context) error {
+	if f.PostReload == "" {
+		return nil
+	}
+	return runShellHook(ctx, "post_reload", f.ID(), f.Path, f.PostReload)
+}
+
+func runShellHook(ctx context.Context, kind, id, path, command string) error {
+	slog.Info("running "+kind+" command", "path", path, kind, command)
+	cmd := exec.CommandContext(ctx, "sh", "-c", command) //nolint:gosec // hook command is declared in managed config
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s failed for %s: %w: %s",
+			kind, id, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func (f *File) Backup(b *bucket.Bucket, runID string) error {

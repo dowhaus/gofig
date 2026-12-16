@@ -94,6 +94,7 @@ func (e *Engine) Apply(ctx context.Context, rs []resource.Resource, changes []Ch
 		byID[r.ID()] = r
 	}
 	var results []Result
+	var postReloads []resource.PostReloader
 	anyChanged := false
 	for _, c := range changes {
 		if c.State != "drift" && !anyChanged {
@@ -125,8 +126,16 @@ func (e *Engine) Apply(ctx context.Context, rs []resource.Resource, changes []Ch
 		slog.Info("applied resource", "id", r.ID(), "changed", changed)
 		if changed {
 			anyChanged = true
+			if pr, ok := r.(resource.PostReloader); ok {
+				postReloads = append(postReloads, pr)
+			}
 		}
 		results = append(results, Result{ID: r.ID(), Changed: changed})
+	}
+	for _, pr := range postReloads {
+		if err := pr.RunPostReload(ctx); err != nil {
+			return results, err
+		}
 	}
 	return results, nil
 }
