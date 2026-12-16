@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/dowhaus/gofig/compare/v0.14.0...v0.15.0) (2026-12-16)
+
+
+### Features
+
+* **resource,engine:** add deferred post_reload hook for file resources ([#60](https://github.com/dowhaus/gofig/issues/60)) ([629b2e8](https://github.com/dowhaus/gofig/commit/629b2e8962ce2f1141f9687e30005af37a94b027))
+
 ## [0.14.0](https://github.com/dowhaus/gofig/compare/v0.13.2...v0.14.0) (2026-12-13)
 
 
