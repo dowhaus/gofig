@@ -304,3 +304,26 @@ func TestFileApplyInvalidNumericIDs(t *testing.T) {
 		t.Fatalf("expected parse gid error, got changed=%v err=%v", changed, err)
 	}
 }
+
+func TestFileRunPostReload(t *testing.T) {
+	dir := t.TempDir()
+	f := &resource.File{Path: filepath.Join(dir, "a")}
+	if err := f.RunPostReload(context.Background()); err != nil {
+		t.Fatalf("empty post_reload: %v", err)
+	}
+
+	marker := filepath.Join(dir, "post_reloaded")
+	f.PostReload = "touch " + marker
+	if err := f.RunPostReload(context.Background()); err != nil {
+		t.Fatalf("post_reload: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("post_reload marker missing: %v", err)
+	}
+
+	f.PostReload = "echo boom >&2; exit 1"
+	err := f.RunPostReload(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "post_reload failed") || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("expected post_reload error, got %v", err)
+	}
+}

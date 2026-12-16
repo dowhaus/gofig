@@ -58,3 +58,9 @@ type Backupper interface {
 type Differ interface {
 	Diff(ctx context.Context) (string, error)
 }
+
+// PostReloader is implemented by resources that defer an on-change hook until
+// all phases in a run have finished applying.
+type PostReloader interface {
+	RunPostReload(ctx context.Context) error
+}
