@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -69,12 +70,31 @@ func (c *Compose) Check(ctx context.Context) (bool, string, error) {
 		}
 	}
 	slog.Debug("checking compose stack", "file", c.File)
-	out, err := c.run(ctx, "docker", "compose", "-f", c.File, "ps", "--status", "running", "-q")
+	cfgOut, err := c.run(ctx, "docker", "compose", "-f", c.File, "config", "--services")
+	if err != nil {
+		return false, "", fmt.Errorf("docker compose config %s: %w: %s", c.File, err, strings.TrimSpace(string(cfgOut)))
+	}
+	declared := strings.Fields(string(cfgOut))
+	if len(declared) == 0 {
+		return false, "", nil
+	}
+	out, err := c.run(ctx, "docker", "compose", "-f", c.File, "ps", "--status", "running", "--services")
 	if err != nil {
 		return false, "", fmt.Errorf("docker compose ps %s: %w: %s", c.File, err, strings.TrimSpace(string(out)))
 	}
-	if strings.TrimSpace(string(out)) == "" {
+	running := strings.Fields(string(out))
+	if len(running) == 0 {
 		return true, "not running", nil
+	}
+	var missing []string
+	for _, svc := range declared {
+		if !slices.Contains(running, svc) {
+			missing = append(missing, svc)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return true, "services not running: " + strings.Join(missing, ", "), nil
 	}
 	return false, "", nil
 }
