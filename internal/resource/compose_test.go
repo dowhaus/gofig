@@ -76,32 +76,52 @@ func TestComposeCheckAndApply(t *testing.T) {
 		t.Fatal("expected env stat error")
 	}
 
-	// Not running -> drifted; apply -> running -> clean.
-	running := false
+	// Not running -> drifted; partially running -> drifted; apply -> all running -> clean.
+	var declared []byte
+	var running []byte
 	c.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "config") {
+			return declared, nil
+		}
 		if slices.Contains(args, "ps") {
-			if running {
-				return []byte("abc123\n"), nil
-			}
-			return nil, nil
+			return running, nil
 		}
 		if slices.Contains(args, "up") {
-			running = true
+			running = declared
 		}
 		return nil, nil
 	}
-	if drifted, _, err := c.Check(ctx); err != nil || !drifted {
-		t.Fatalf("expected drifted when not running: drifted=%v err=%v", drifted, err)
+	// Empty compose file (no declared services) -> clean.
+	if drifted, _, err := c.Check(ctx); err != nil || drifted {
+		t.Fatalf("expected clean with no declared services: drifted=%v err=%v", drifted, err)
+	}
+	declared = []byte("app\ndb\n")
+	if drifted, reason, err := c.Check(ctx); err != nil || !drifted || reason != "not running" {
+		t.Fatalf("expected drifted when not running: drifted=%v reason=%q err=%v", drifted, reason, err)
+	}
+	// Partial stack running -> still drifted with missing service name.
+	running = []byte("db\n")
+	if drifted, reason, err := c.Check(ctx); err != nil || !drifted || reason != "services not running: app" {
+		t.Fatalf("expected drifted when partially running: drifted=%v reason=%q err=%v", drifted, reason, err)
 	}
 	if changed, err := c.Apply(ctx); err != nil || !changed {
 		t.Fatalf("apply: changed=%v err=%v", changed, err)
 	}
 	if drifted, _, err := c.Check(ctx); err != nil || drifted {
-		t.Fatalf("expected clean when running: drifted=%v err=%v", drifted, err)
+		t.Fatalf("expected clean when all running: drifted=%v err=%v", drifted, err)
 	}
 
 	// Command errors propagate.
 	c.Run = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("boom"), errors.New("docker failed")
+	}
+	if _, _, err := c.Check(ctx); err == nil {
+		t.Fatal("expected config error")
+	}
+	c.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "config") {
+			return declared, nil
+		}
 		return []byte("boom"), errors.New("docker failed")
 	}
 	if _, _, err := c.Check(ctx); err == nil {
