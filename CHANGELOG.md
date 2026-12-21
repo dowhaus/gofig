@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/dowhaus/gofig/compare/v0.15.0...v0.15.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **compose:** check all declared services instead of any running container ([#62](https://github.com/dowhaus/gofig/issues/62)) ([46844c5](https://github.com/dowhaus/gofig/commit/46844c57ad04a065240faee816e099582ee7f5ce))
+
 ## [0.15.0](https://github.com/dowhaus/gofig/compare/v0.14.0...v0.15.0) (2026-12-16)
 
 
