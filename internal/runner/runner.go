@@ -663,6 +663,8 @@ func (r *Runner) writePlanPreview(changes []engine.Change) {
 	}
 }
 
+const maxSummaryDiffLines = 30
+
 func (r *Runner) reportPlan(changes []engine.Change, showDiff bool) {
 	drift := 0
 	for _, change := range changes {
@@ -672,8 +674,16 @@ func (r *Runner) reportPlan(changes []engine.Change, showDiff bool) {
 		drift++
 		r.summary.AddLine(formatChange(change))
 		if showDiff && change.Diff != "" {
-			for line := range strings.SplitSeq(change.Diff, "\n") {
-				r.summary.AddLine(line)
+			lines := strings.Split(change.Diff, "\n")
+			if len(lines) > maxSummaryDiffLines {
+				for _, line := range lines[:maxSummaryDiffLines] {
+					r.summary.AddLine(line)
+				}
+				r.summary.AddLinef("... (+%d more diff lines)", len(lines)-maxSummaryDiffLines)
+			} else {
+				for _, line := range lines {
+					r.summary.AddLine(line)
+				}
 			}
 		}
 	}

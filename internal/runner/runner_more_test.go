@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -734,6 +735,32 @@ func TestRunWithDiffPrintsFileDiff(t *testing.T) {
 		if !s.has(want) {
 			t.Fatalf("missing %q in summary:\n%s", want, s.text())
 		}
+	}
+}
+
+func TestRunWithDiffTruncatesLongSummaryDiff(t *testing.T) {
+	var body strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&body, "line %d\n", i)
+	}
+	upstream, _ := newUpstream(t, body.String())
+	repo := clone(t, upstream)
+	s := newSummary()
+	r, err := runner.New(repo, filepath.Join(t.TempDir(), "bucket"), "",
+		runner.WithIdentityPath(writeIdentity(t)),
+		runner.WithDiff(true),
+		runner.WithSummary(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("more diff lines)") {
+		t.Fatalf("expected truncated diff notice in summary:\n%s", s.text())
+	}
+	if s.has("+line 40") {
+		t.Fatalf("expected trailing diff lines to be truncated:\n%s", s.text())
 	}
 }
 
