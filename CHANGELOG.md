@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/dowhaus/gofig/compare/v0.15.1...v0.16.0) (2026-12-26)
+
+
+### Features
+
+* **runner:** cap per-resource diff lines in run summary ([#64](https://github.com/dowhaus/gofig/issues/64)) ([cd470b7](https://github.com/dowhaus/gofig/commit/cd470b7294ac53547005af6394bb3ada46119c62))
+
 ## [0.15.1](https://github.com/dowhaus/gofig/compare/v0.15.0...v0.15.1) (2026-12-21)
 
 
