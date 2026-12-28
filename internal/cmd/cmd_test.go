@@ -70,6 +70,7 @@ func TestInitDryRun(t *testing.T) {
 	if err := runCLI(t, "init", "-r", "git@example.com:acme/gofig-config.git",
 		"--config-dir", filepath.Join(t.TempDir(), "config"),
 		"--bucket", filepath.Join(t.TempDir(), "bucket"),
+		"--key", filepath.Join(t.TempDir(), "deploy_key"),
 	); err != nil {
 		t.Fatalf("init: %v", err)
 	}
