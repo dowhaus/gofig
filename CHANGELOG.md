@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.0](https://github.com/dowhaus/gofig/compare/v0.17.0...v0.18.0) (2026-12-28)
+
+
+### Features
+
+* **pkg:** add Synology synopkg package manager driver ([#69](https://github.com/dowhaus/gofig/issues/69)) ([6ddd41e](https://github.com/dowhaus/gofig/commit/6ddd41e363b7a518b132a393680505a547eb35e3))
+
+
+### Bug Fixes
+
+* **cmd:** isolate --key path in TestInitDryRun ([#68](https://github.com/dowhaus/gofig/issues/68)) ([d1fa4d4](https://github.com/dowhaus/gofig/commit/d1fa4d48961c11809bea3c59a4e0e4e33c6ce8fa))
+
 ## [0.17.0](https://github.com/dowhaus/gofig/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 
