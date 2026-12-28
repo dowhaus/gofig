@@ -32,6 +32,7 @@ type Host struct {
 	Roles     []RoleRef      `yaml:"roles"`
 	Vars      map[string]any `yaml:"vars"`
 	Resources []Def          `yaml:"resources"`
+	Backup    *BackupSpec    `yaml:"backup"`
 }
 
 // RoleRef references a role by name, optionally with host-scoped variable overrides.
@@ -76,12 +77,14 @@ func (r *RoleRef) UnmarshalYAML(value *yaml.Node) error {
 type RoleDef struct {
 	Vars      map[string]any `yaml:"vars"`
 	Resources []Def          `yaml:"resources"`
+	Backup    *BackupSpec    `yaml:"backup"`
 }
 
 type roleSpec struct {
 	dir       string
 	vars      map[string]any
 	resources []Def
+	backup    *BackupSpec
 }
 
 // Def is one declared resource. Exactly one of File, Exec, Service, Pkg,
@@ -233,7 +236,7 @@ func loadRoles(repoDir string, inline map[string][]Def) (map[string]roleSpec, er
 			return nil, fmt.Errorf("parse roles/%s/role.yaml: %w", name, err)
 		}
 		slog.Debug("loaded role", "role", name, "resources", len(rd.Resources))
-		out[name] = roleSpec{dir: roleDir, vars: rd.Vars, resources: rd.Resources}
+		out[name] = roleSpec{dir: roleDir, vars: rd.Vars, resources: rd.Resources, backup: rd.Backup}
 	}
 	return out, nil
 }
@@ -357,6 +360,7 @@ func mergeHost(defaults *Host, host Host) Host {
 		Roles:     roles,
 		Vars:      mergeVars(defaults.Vars, host.Vars),
 		Resources: resources,
+		Backup:    mergeRawBackup(defaults.Backup, host.Backup),
 	}
 }
 

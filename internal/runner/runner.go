@@ -124,6 +124,7 @@ type Runner struct {
 	summary      Summary
 	git          Git
 	updater      Updater
+	backupRunner BackupRunner
 	lookPath     func(string) (string, error)
 	runCmd       func(context.Context, string, ...string) error
 	setenv       func(string, string) error

@@ -187,3 +187,29 @@ func TestRunWithSyncMissingRepo(t *testing.T) {
 		t.Fatal("expected sync error for missing config repo")
 	}
 }
+
+func TestBackupMissingConfigDirError(t *testing.T) {
+	if err := runCLI(t, "backup", "--config-dir", ""); err == nil {
+		t.Fatal("expected a runner error for an empty config dir")
+	}
+}
+
+func TestBackupStandaloneDryRun(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(root, "backup.yaml")
+	body := "dest: " + filepath.Join(root, "dest") + "\ntargets:\n  - name: app\n    archive: app.tar.gz\n    dir: " + srcDir + "\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI(t, "backup",
+		"--backup-config", cfgPath,
+		"--target", "app",
+		"--bucket", filepath.Join(root, "bucket"),
+	); err != nil {
+		t.Fatalf("backup dry run: %v", err)
+	}
+}

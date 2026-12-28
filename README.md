@@ -50,6 +50,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 | `gofig revert -u --hash <hash> --target <path>` | Restore a bucket entry to a target path. |
 | `gofig gc -u [--keep 20] [--age 720h]` | Prune old bucket entries. |
 | `gofig doctor` | Check config, identity, deploy key, `git`, `ssh`, `systemctl`, and `sshd -t`. |
+| `gofig backup [-u] [--target <name>] [--backup-config <file>]` | Plan or run declarative host backups (SQLite `.backup` with lock timeout/retries, Docker Postgres dumps, tar archives, and retention pruning). |
 | `gofig self-update [-u]` | Check GitHub Releases for a newer `gofig` binary; with `-u`, verify SHA-256 checksum and atomically replace the running binary. |
 
 Global flags: `--config-dir`, `--bucket`, `--key`, `-y`. apprun also provides
@@ -177,6 +178,50 @@ Every file gofig changes is first copied to a content-addressed bucket at
 `/var/lib/gofig/bucket` (0700, root-only). Metadata includes path, mode, uid,
 gid, timestamp, and run ID. Use `gofig history` and `gofig revert` to undo a bad
 change without touching git.
+
+## Backups
+
+Roles, `hosts/<name>.yaml`, and `gofig.yaml` `defaults:` can declare a `backup:`
+section (merged in order: `defaults` < roles < host) with the same `vars`,
+`when:`, and Go template rendering as `resources:`. Each target runs in
+isolation so one failure does not discard other archives; old dated directories
+are pruned only on full success.
+
+```yaml
+backup:
+  dest: "{{.Vars.backup_dir}}/{{.Host}}"
+  mount_point: "{{.Vars.backup_dir}}"
+  keep_days: "{{.Vars.backup_keep_days}}"
+  schedule: "15 4 * * *"
+  sqlite_timeout: 30s
+  retry_attempts: 3
+  retry_delay: 10s
+  targets:
+    - name: immich
+      archive: immich-db.sql.gz
+      optional: true
+      docker_postgres:
+        container: immich-postgres
+    - name: homeassistant
+      archive: homeassistant-config.tar.gz
+      optional: true
+      dir: /srv/homeassistant/config
+      sqlite:
+        - /srv/homeassistant/config/home-assistant_v2.db
+      excludes:
+        - gofig/bucket
+        - tts
+    - name: host-state
+      archive: host-state.tar.gz
+      optional: true
+      paths:
+        - /etc/gofig
+```
+
+Run `gofig backup` to preview targets and pending pruning, `gofig backup -u` to
+write archives, or `gofig backup -u --target homeassistant` to re-run a single
+target. Pass `--backup-config <path>` to load a standalone YAML spec instead of
+the config repo.
 
 ## Development
 
