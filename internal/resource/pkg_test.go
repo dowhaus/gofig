@@ -176,3 +176,97 @@ func TestPkgErrorsAndOtherManagers(t *testing.T) {
 		t.Fatalf("expected fake apk check clean: drifted=%v err=%v", drifted, err)
 	}
 }
+
+func TestPkgSynopkg(t *testing.T) {
+	ctx := context.Background()
+	lookSynopkg := func(bin string) (string, error) {
+		if bin == "synopkg" {
+			return "/usr/syno/bin/synopkg", nil
+		}
+		return "", errors.New("missing")
+	}
+
+	// Lists installed packages, installs each missing package individually, and becomes clean.
+	installed := []string{"Git"}
+	var installs [][]string
+	p := &resource.Pkg{
+		Names:    []string{"Git", "LogCenter", "HyperBackup"},
+		LookPath: lookSynopkg,
+		Run: func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			if bin != "synopkg" {
+				t.Fatalf("unexpected bin %q", bin)
+			}
+			if slices.Equal(args, []string{"list", "--name"}) {
+				return []byte(strings.Join(installed, "\n") + "\n\n"), nil
+			}
+			if len(args) == 2 && args[0] == "install_from_server" {
+				installs = append(installs, slices.Clone(args))
+				installed = append(installed, args[1])
+				return []byte(`{"stage":"prepare","success":true}` + "\n" + `{"stage":"install","success":true}`), nil
+			}
+			return nil, errors.New("unexpected args")
+		},
+	}
+
+	drifted, detail, err := p.Check(ctx)
+	if err != nil || !drifted || detail != "missing: LogCenter, HyperBackup" {
+		t.Fatalf("unexpected check: drifted=%v detail=%q err=%v", drifted, detail, err)
+	}
+	changed, err := p.Apply(ctx)
+	if err != nil || !changed {
+		t.Fatalf("unexpected apply: changed=%v err=%v", changed, err)
+	}
+	wantInstalls := [][]string{
+		{"install_from_server", "LogCenter"},
+		{"install_from_server", "HyperBackup"},
+	}
+	if len(installs) != len(wantInstalls) || !slices.Equal(installs[0], wantInstalls[0]) || !slices.Equal(installs[1], wantInstalls[1]) {
+		t.Fatalf("unexpected installs: %v", installs)
+	}
+	drifted, _, err = p.Check(ctx)
+	if err != nil || drifted {
+		t.Fatalf("expected clean after apply: drifted=%v err=%v", drifted, err)
+	}
+
+	// List error propagates.
+	pListErr := &resource.Pkg{
+		Name:     "LogCenter",
+		LookPath: lookSynopkg,
+		Run: func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("denied"), errors.New("list failed")
+		},
+	}
+	if _, _, err := pListErr.Check(ctx); err == nil {
+		t.Fatal("expected list error")
+	}
+
+	// Install non-zero exit error propagates.
+	pExecErr := &resource.Pkg{
+		Name:     "LogCenter",
+		LookPath: lookSynopkg,
+		Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if slices.Equal(args, []string{"list", "--name"}) {
+				return []byte("Git\n"), nil
+			}
+			return []byte("boom"), errors.New("install failed")
+		},
+	}
+	if _, err := pExecErr.Apply(ctx); err == nil {
+		t.Fatal("expected install exec error")
+	}
+
+	// DSM 7 JSON {"success":false} with exit 0 is treated as an error.
+	pJSONErr := &resource.Pkg{
+		Name:     "LogCenter",
+		LookPath: lookSynopkg,
+		Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if slices.Equal(args, []string{"list", "--name"}) {
+				return []byte("Git\n"), nil
+			}
+			return []byte(`{"action":"install","error":{"code":150},"success":false}`), nil
+		},
+	}
+	if _, err := pJSONErr.Apply(ctx); err == nil {
+		t.Fatal("expected JSON failure error")
+	}
+}
