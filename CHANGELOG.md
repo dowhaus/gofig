@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/dowhaus/gofig/compare/v0.16.0...v0.17.0) (2026-12-28)
+
+
+### Features
+
+* **backup:** add declarative gofig backup command ([#66](https://github.com/dowhaus/gofig/issues/66)) ([1e7feeb](https://github.com/dowhaus/gofig/commit/1e7feebcc4fcfb5d0d5dbab83c4fcbe0708ba875))
+
 ## [0.16.0](https://github.com/dowhaus/gofig/compare/v0.15.1...v0.16.0) (2026-12-26)
 
 
