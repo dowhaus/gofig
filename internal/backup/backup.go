@@ -58,7 +58,7 @@ func (execCommandRunner) Stream(ctx context.Context, stdout io.Writer, name stri
 type TargetResult struct {
 	Name     string
 	Archive  string
-	Status   string // "ok", "skipped", "failed", or "planned"
+	Status   string // "ok", "skipped", "delayed", "failed", or "planned"
 	Detail   string
 	Bytes    int64
 	Duration time.Duration
@@ -73,6 +73,7 @@ type Result struct {
 	Succeeded int
 	Failed    int
 	Skipped   int
+	Delayed   int
 	Saved     int
 	Pruned    int
 }
@@ -181,7 +182,8 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 
 // Run executes (or dry-runs) all targets in spec, or only filterTarget if non-empty.
 func (r *Runner) Run(ctx context.Context, spec Spec, filterTarget string) (Result, error) {
-	if err := spec.Validate(); err != nil {
+	schedules, err := spec.validateAndParse()
+	if err != nil {
 		return Result{}, err
 	}
 	spec = spec.withDefaults()
@@ -212,7 +214,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec, filterTarget string) (Resul
 	}
 
 	if !r.update {
-		return r.runDry(ctx, spec, targets, filterTarget, now, res)
+		return r.runDry(ctx, spec, targets, schedules, filterTarget, now, res)
 	}
 
 	stageDir, err := os.MkdirTemp("", "gofig-backup-*")
@@ -227,7 +229,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec, filterTarget string) (Resul
 
 	var failedNames []string
 	for _, target := range targets {
-		tr := r.runTarget(ctx, spec, target, stageDir, destDir)
+		tr := r.runTarget(ctx, spec, target, schedules, stageDir, destDir, now)
 		res.Targets = append(res.Targets, tr)
 		switch tr.Status {
 		case "ok":
@@ -243,6 +245,10 @@ func (r *Runner) Run(ctx context.Context, spec Spec, filterTarget string) (Resul
 		case "skipped":
 			res.Skipped++
 			slog.Debug("backup target skipped", "target", tr.Name, "reason", tr.Detail)
+		case "delayed":
+			res.Delayed++
+			r.summary.AddLinef("[DELAY] %s (%s)", tr.Name, tr.Detail)
+			slog.Info("backup target delayed", "target", tr.Name, "reason", tr.Detail)
 		case "failed":
 			res.Failed++
 			failedNames = append(failedNames, tr.Name)
@@ -256,6 +262,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec, filterTarget string) (Resul
 	r.summary.SetCounter("succeeded", int64(res.Succeeded))
 	r.summary.SetCounter("failed", int64(res.Failed))
 	r.summary.SetCounter("skipped", int64(res.Skipped))
+	r.summary.SetCounter("delayed", int64(res.Delayed))
 	r.summary.SetCounter("saved", int64(res.Saved))
 
 	if res.Failed > 0 {
@@ -264,7 +271,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec, filterTarget string) (Resul
 	return res, nil
 }
 
-func (r *Runner) runDry(ctx context.Context, spec Spec, targets []Target, filterTarget string, now time.Time, res Result) (Result, error) {
+func (r *Runner) runDry(ctx context.Context, spec Spec, targets []Target, schedules map[string]cronExpr, filterTarget string, now time.Time, res Result) (Result, error) {
 	planned := 0
 	for _, target := range targets {
 		runnable, reason, err := r.checkTarget(ctx, target)
@@ -280,6 +287,27 @@ func (r *Runner) runDry(ctx context.Context, spec Spec, targets []Target, filter
 			r.summary.AddLinef("[SKIP] %s (%s)", target.Name, reason)
 			continue
 		}
+		proceed, gateStatus, gateDetail, warning, err := r.evaluateScheduleAndDelay(ctx, spec, target, schedules, now)
+		if err != nil {
+			res.Failed++
+			res.Targets = append(res.Targets, TargetResult{Name: target.Name, Archive: target.Archive, Status: "failed", Err: err})
+			r.summary.AddLinef("[FAIL] %s: %s", target.Name, err)
+			continue
+		}
+		if warning != "" {
+			r.summary.AddWarning(warning)
+		}
+		if !proceed {
+			if gateStatus == "delayed" {
+				res.Delayed++
+				r.summary.AddLinef("[DELAY] %s (%s)", target.Name, gateDetail)
+			} else {
+				res.Skipped++
+				r.summary.AddLinef("[SKIP] %s (%s)", target.Name, gateDetail)
+			}
+			res.Targets = append(res.Targets, TargetResult{Name: target.Name, Archive: target.Archive, Status: gateStatus, Detail: gateDetail})
+			continue
+		}
 		planned++
 		res.Targets = append(res.Targets, TargetResult{Name: target.Name, Archive: target.Archive, Status: "planned", Detail: reason})
 		r.summary.AddLinef("would back up %s -> %s", target.Name, filepath.Join(res.DestDir, target.Archive))
@@ -293,6 +321,7 @@ func (r *Runner) runDry(ctx context.Context, spec Spec, targets []Target, filter
 	}
 	r.summary.SetCounter("planned", int64(planned))
 	r.summary.SetCounter("skipped", int64(res.Skipped))
+	r.summary.SetCounter("delayed", int64(res.Delayed))
 	r.summary.SetCounter("failed", int64(res.Failed))
 	if res.Failed > 0 {
 		return res, fmt.Errorf("backup dry run: %d target(s) failed preflight checks", res.Failed)
@@ -355,9 +384,26 @@ func (r *Runner) checkTarget(ctx context.Context, t Target) (bool, string, error
 	return ok, reason, err
 }
 
-func (r *Runner) runTarget(ctx context.Context, spec Spec, t Target, stageDir, destDir string) TargetResult {
+func (r *Runner) runTarget(ctx context.Context, spec Spec, t Target, schedules map[string]cronExpr, stageDir, destDir string, now time.Time) TargetResult {
 	start := r.now()
 	tr := TargetResult{Name: t.Name, Archive: t.Archive}
+	proceed, gateStatus, gateDetail, warning, err := r.evaluateScheduleAndDelay(ctx, spec, t, schedules, now)
+	if err != nil {
+		tr.Status = "failed"
+		tr.Err = err
+		tr.Duration = r.now().Sub(start)
+		return tr
+	}
+	if warning != "" {
+		r.summary.AddWarning(warning)
+		slog.Warn(warning, "target", t.Name)
+	}
+	if !proceed {
+		tr.Status = gateStatus
+		tr.Detail = gateDetail
+		tr.Duration = r.now().Sub(start)
+		return tr
+	}
 	stagedArchive := filepath.Join(stageDir, t.Archive)
 
 	var (
@@ -365,7 +411,6 @@ func (r *Runner) runTarget(ctx context.Context, spec Spec, t Target, stageDir, d
 		skipWhy  string
 		attempts int
 		size     int64
-		err      error
 	)
 	if t.DockerPostgres != nil {
 		skipped, skipWhy, attempts, size, err = r.runDockerPostgres(ctx, spec, t, stagedArchive)
@@ -479,13 +524,34 @@ func (r *Runner) streamGzip(ctx context.Context, destFile, name string, args ...
 	return info.Size(), nil
 }
 
-func (r *Runner) runFilesystemTarget(ctx context.Context, spec Spec, t Target, stageDir, stagedArchive string) (bool, string, int, int64, error) {
+func (r *Runner) runFilesystemTarget(ctx context.Context, spec Spec, t Target, stageDir, stagedArchive string) (skipped bool, reason string, attempts int, size int64, retErr error) {
 	dir, dbs, files, paths, ok, reason, err := resolveFilesystemInputs(t)
 	if err != nil {
 		return false, "", 0, 0, err
 	}
 	if !ok {
 		return true, reason, 0, 0, nil
+	}
+
+	if t.StopContainer != "" {
+		running, err := r.containerRunning(ctx, t.StopContainer)
+		if err != nil {
+			return false, "", 0, 0, err
+		}
+		if running {
+			if out, err := r.cmd.Run(ctx, "docker", "stop", t.StopContainer); err != nil {
+				return false, "", 0, 0, fmt.Errorf("stop container %s: %w (%s)", t.StopContainer, err, strings.TrimSpace(string(out)))
+			}
+			slog.Info("stopped container for backup", "target", t.Name, "container", t.StopContainer)
+			defer func() {
+				if out, err := r.cmd.Run(context.WithoutCancel(ctx), "docker", "start", t.StopContainer); err != nil {
+					slog.Error("failed to restart container after backup", "target", t.Name, "container", t.StopContainer, "error", err)
+					retErr = errors.Join(retErr, fmt.Errorf("restart container %s: %w (%s)", t.StopContainer, err, strings.TrimSpace(string(out))))
+					return
+				}
+				slog.Info("restarted container after backup", "target", t.Name, "container", t.StopContainer)
+			}()
+		}
 	}
 
 	var snapshots []archiveEntry
@@ -507,7 +573,7 @@ func (r *Runner) runFilesystemTarget(ctx context.Context, spec Spec, t Target, s
 		snapshots = append(snapshots, archiveEntry{archivePath: arcPath, diskPath: snapFile})
 	}
 
-	size, err := r.buildTarGz(stagedArchive, dir, snapshots, files, paths, t.Excludes)
+	size, err = r.buildTarGz(stagedArchive, dir, snapshots, files, paths, t.Excludes)
 	if err != nil {
 		return false, "", maxAttempts, 0, fmt.Errorf("create archive %s: %w", t.Archive, err)
 	}
@@ -611,9 +677,72 @@ func resolveFilesystemInputs(t Target) (dir string, dbs, files, paths []string, 
 	return dir, dbs, files, paths, true, "", nil
 }
 
+func (r *Runner) evaluateScheduleAndDelay(ctx context.Context, spec Spec, t Target, schedules map[string]cronExpr, now time.Time) (proceed bool, status, detail, warning string, err error) {
+	var dueAt time.Time
+	if c, hasCron := schedules[t.Name]; hasCron {
+		var found bool
+		dueAt, found = c.lastScheduledUTC(now)
+		if !found {
+			return false, "skipped", fmt.Sprintf("no scheduled run found for %q", t.Schedule), "", nil
+		}
+		latestMod, hasArchive, statErr := latestArchiveModTime(spec.Dest, t.Archive)
+		if statErr != nil {
+			return false, "", "", "", statErr
+		}
+		if hasArchive && !latestMod.Before(dueAt) {
+			return false, "skipped", fmt.Sprintf("not due yet (last backup %s, due %s)", latestMod.UTC().Format("2006-01-02 15:04 UTC"), dueAt.Format("2006-01-02 15:04 UTC")), "", nil
+		}
+	}
+
+	if strings.TrimSpace(t.DelayIf) != "" {
+		if _, cmdErr := r.cmd.Run(ctx, "sh", "-c", t.DelayIf); cmdErr == nil {
+			if t.MaxDelay > 0 && !dueAt.IsZero() && now.Sub(dueAt) >= t.MaxDelay {
+				return true, "", "", fmt.Sprintf("%s exceeded max_delay (%s); forcing backup", t.Name, t.MaxDelay), nil
+			}
+			return false, "delayed", "delayed by delay_if", "", nil
+		}
+	}
+	return true, "", "", "", nil
+}
+
+func latestArchiveModTime(destRoot, archive string) (time.Time, bool, error) {
+	entries, err := os.ReadDir(destRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return time.Time{}, false, nil
+		}
+		return time.Time{}, false, err
+	}
+	var latest time.Time
+	found := false
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, parseErr := time.Parse("2006-01-02", e.Name()); parseErr != nil {
+			continue
+		}
+		info, statErr := os.Stat(filepath.Join(destRoot, e.Name(), archive))
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return time.Time{}, false, statErr
+		}
+		if !found || info.ModTime().After(latest) {
+			latest = info.ModTime()
+			found = true
+		}
+	}
+	return latest, found, nil
+}
+
 func (r *Runner) maybePrune(spec Spec, filterTarget string, now time.Time, res *Result) string {
 	if res.Failed > 0 {
 		return "skipped due to failed target(s)"
+	}
+	if res.Delayed > 0 {
+		return "skipped due to delayed target(s)"
 	}
 	if filterTarget != "" {
 		return "skipped due to --target filter"

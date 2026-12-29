@@ -58,6 +58,10 @@ backup:
     - name: app-db
       archive: "{{.Host}}-app.tar.gz"
       optional: true
+      stop_container: "{{.Host}}-app"
+      schedule: "15 11 * * *"
+      delay_if: "test -f /tmp/busy"
+      max_delay: 6h
       dir: "{{.Vars.app_dir}}"
       sqlite:
         - "{{.Vars.app_dir}}/app.db"
@@ -118,7 +122,7 @@ backup:
 	if len(spec.Targets) != 4 {
 		t.Fatalf("expected 4 targets (app-db, pg, base, host-only), got %d: %+v", len(spec.Targets), spec.Targets)
 	}
-	if spec.Targets[0].Dir != "/srv/custom" || spec.Targets[0].Archive != "mini-server-app.tar.gz" {
+	if spec.Targets[0].Dir != "/srv/custom" || spec.Targets[0].Archive != "mini-server-app.tar.gz" || spec.Targets[0].StopContainer != "mini-server-app" || spec.Targets[0].Schedule != "15 11 * * *" || spec.Targets[0].DelayIf != "test -f /tmp/busy" || spec.Targets[0].MaxDelay != 6*time.Hour {
 		t.Fatalf("unexpected app target: %+v", spec.Targets[0])
 	}
 	if spec.Targets[1].DockerPostgres == nil || spec.Targets[1].DockerPostgres.Container != "mini-server-pg" {
@@ -248,5 +252,14 @@ hosts:
 		return "h1", nil
 	})); err == nil || !strings.Contains(err.Error(), "role bad") {
 		t.Fatalf("expected role error, got %v", err)
+	}
+
+	// Invalid target max_delay duration errors.
+	repoMaxDelayErr := t.TempDir()
+	writeRepoFile(t, repoMaxDelayErr, "gofig.yaml", "version: 1\ndefaults:\n  backup:\n    dest: /mnt/nas\n    targets:\n      - name: t1\n        archive: t1.tar.gz\n        dir: /srv/t1\n        schedule: \"15 11 * * *\"\n        max_delay: notaduration\n")
+	if _, err := config.LoadBackup(repoMaxDelayErr, filepath.Join(repoMaxDelayErr, "no-id"), config.WithHostname(func() (string, error) {
+		return "h1", nil
+	})); err == nil || !strings.Contains(err.Error(), "max_delay") {
+		t.Fatalf("expected max_delay error, got %v", err)
 	}
 }

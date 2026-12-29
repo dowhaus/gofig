@@ -133,6 +133,7 @@ func TestSpecValidateAndLoadFile(t *testing.T) {
 		{name: "dot archive", spec: backup.Spec{Dest: "/d", Targets: []backup.Target{{Name: "a", Archive: ".", Dir: "/x"}}}, want: "plain filename"},
 		{name: "docker missing container", spec: backup.Spec{Dest: "/d", Targets: []backup.Target{{Name: "pg", Archive: "pg.sql.gz", DockerPostgres: &backup.DockerPostgres{}}}}, want: "container is required"},
 		{name: "docker mixed with dir", spec: backup.Spec{Dest: "/d", Targets: []backup.Target{{Name: "pg", Archive: "pg.sql.gz", Dir: "/x", DockerPostgres: &backup.DockerPostgres{Container: "c"}}}}, want: "cannot be combined"},
+		{name: "docker mixed with stop_container", spec: backup.Spec{Dest: "/d", Targets: []backup.Target{{Name: "pg", Archive: "pg.sql.gz", StopContainer: "c", DockerPostgres: &backup.DockerPostgres{Container: "c"}}}}, want: "stop_container cannot be combined"},
 		{name: "no sources", spec: backup.Spec{Dest: "/d", Targets: []backup.Target{{Name: "a", Archive: "a.tar.gz"}}}, want: "at least one"},
 		{name: "duplicate target", spec: backup.Spec{Dest: "/d", Targets: []backup.Target{
 			{Name: "a", Archive: "a.tar.gz", Dir: "/x"},
@@ -854,4 +855,90 @@ func TestDefaultCommandRunnerAndPruneWarnings(t *testing.T) {
 	if len(sum.warnings) == 0 {
 		t.Fatal("expected prune removal warning")
 	}
+}
+
+func TestStopContainerLifecycle(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := fixedClock(time.Date(2026, 12, 29, 4, 15, 0, 0, time.UTC))
+
+	runCase := func(t *testing.T, name string, cmdFn func(ctx context.Context, bin string, args ...string) ([]byte, error), wantErr string, wantCalls []string) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var calls []string
+			cmd := fakeCmd{runFn: func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+				calls = append(calls, bin+" "+strings.Join(args, " "))
+				return cmdFn(ctx, bin, args...)
+			}}
+			res, err := backup.New(
+				backup.WithUpdate(true),
+				backup.WithCommandRunner(cmd),
+				backup.WithClock(now),
+				backup.WithSleep(noSleep),
+			).Run(context.Background(), backup.Spec{
+				Dest: filepath.Join(root, "dest-"+strings.ReplaceAll(name, " ", "-")),
+				Targets: []backup.Target{{
+					Name:          "music-assistant",
+					Archive:       "ma.tar.gz",
+					StopContainer: "music-assistant",
+					Dir:           dataDir,
+				}},
+			}, "")
+			if wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if wantErr != "" {
+				if err == nil || len(res.Targets) != 1 || res.Targets[0].Err == nil || !strings.Contains(res.Targets[0].Err.Error(), wantErr) {
+					t.Fatalf("got runErr=%v targets=%+v, want target error substring %q", err, res.Targets, wantErr)
+				}
+			}
+			if !slices.Equal(calls, wantCalls) {
+				t.Fatalf("calls = %v, want %v", calls, wantCalls)
+			}
+		})
+	}
+
+	psCmd := "docker ps --filter name=^music-assistant$ --filter status=running -q"
+	stopCmd := "docker stop music-assistant"
+	startCmd := "docker start music-assistant"
+
+	runCase(t, "stops and restarts running container", func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "ps" {
+			return []byte("cid123\n"), nil
+		}
+		return nil, nil
+	}, "", []string{psCmd, stopCmd, startCmd})
+
+	runCase(t, "does not stop or start stopped container", func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		return nil, nil
+	}, "", []string{psCmd})
+
+	runCase(t, "check running error", func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		return []byte("daemon down"), errors.New("exit 1")
+	}, "check docker container music-assistant", []string{psCmd})
+
+	runCase(t, "stop error does not start", func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "ps" {
+			return []byte("cid123\n"), nil
+		}
+		return []byte("busy"), errors.New("exit 1")
+	}, "stop container music-assistant", []string{psCmd, stopCmd})
+
+	runCase(t, "restart error fails target", func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "ps" {
+			return []byte("cid123\n"), nil
+		}
+		if args[0] == "start" {
+			return []byte("boom"), errors.New("exit 1")
+		}
+		return nil, nil
+	}, "restart container music-assistant", []string{psCmd, stopCmd, startCmd})
 }
