@@ -43,6 +43,7 @@ type Target struct {
 	Name           string          `yaml:"name"`
 	Archive        string          `yaml:"archive"`
 	Optional       bool            `yaml:"optional"`
+	StopContainer  string          `yaml:"stop_container"`
 	DockerPostgres *DockerPostgres `yaml:"docker_postgres"`
 	Dir            string          `yaml:"dir"`
 	SQLite         []string        `yaml:"sqlite"`
@@ -109,6 +110,9 @@ func (t Target) validate() error {
 	if t.DockerPostgres != nil {
 		if strings.TrimSpace(t.DockerPostgres.Container) == "" {
 			return fmt.Errorf("backup target %q: docker_postgres.container is required", t.Name)
+		}
+		if strings.TrimSpace(t.StopContainer) != "" {
+			return fmt.Errorf("backup target %q: stop_container cannot be combined with docker_postgres", t.Name)
 		}
 		if hasFS {
 			return fmt.Errorf("backup target %q: docker_postgres cannot be combined with dir, sqlite, files, or paths", t.Name)

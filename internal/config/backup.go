@@ -33,6 +33,7 @@ type BackupTarget struct {
 	Name           string                 `yaml:"name"`
 	Archive        string                 `yaml:"archive"`
 	Optional       bool                   `yaml:"optional"`
+	StopContainer  string                 `yaml:"stop_container"`
 	DockerPostgres *backup.DockerPostgres `yaml:"docker_postgres"`
 	Dir            string                 `yaml:"dir"`
 	SQLite         []string               `yaml:"sqlite"`
@@ -195,16 +196,17 @@ func applyBackupLayer(out *backup.Spec, label string, raw BackupSpec, host Host,
 
 func materializeBackupTarget(label string, bt BackupTarget, facts Facts) (backup.Target, error) {
 	t := backup.Target{
-		Name:     bt.Name,
-		Archive:  bt.Archive,
-		Optional: bt.Optional,
-		Dir:      bt.Dir,
-		SQLite:   append([]string(nil), bt.SQLite...),
-		Files:    append([]string(nil), bt.Files...),
-		Paths:    append([]string(nil), bt.Paths...),
-		Excludes: append([]string(nil), bt.Excludes...),
+		Name:          bt.Name,
+		Archive:       bt.Archive,
+		Optional:      bt.Optional,
+		StopContainer: bt.StopContainer,
+		Dir:           bt.Dir,
+		SQLite:        append([]string(nil), bt.SQLite...),
+		Files:         append([]string(nil), bt.Files...),
+		Paths:         append([]string(nil), bt.Paths...),
+		Excludes:      append([]string(nil), bt.Excludes...),
 	}
-	fields := []*string{&t.Name, &t.Archive, &t.Dir}
+	fields := []*string{&t.Name, &t.Archive, &t.StopContainer, &t.Dir}
 	if bt.DockerPostgres != nil {
 		pg := *bt.DockerPostgres
 		t.DockerPostgres = &pg

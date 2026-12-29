@@ -479,13 +479,34 @@ func (r *Runner) streamGzip(ctx context.Context, destFile, name string, args ...
 	return info.Size(), nil
 }
 
-func (r *Runner) runFilesystemTarget(ctx context.Context, spec Spec, t Target, stageDir, stagedArchive string) (bool, string, int, int64, error) {
+func (r *Runner) runFilesystemTarget(ctx context.Context, spec Spec, t Target, stageDir, stagedArchive string) (skipped bool, reason string, attempts int, size int64, retErr error) {
 	dir, dbs, files, paths, ok, reason, err := resolveFilesystemInputs(t)
 	if err != nil {
 		return false, "", 0, 0, err
 	}
 	if !ok {
 		return true, reason, 0, 0, nil
+	}
+
+	if t.StopContainer != "" {
+		running, err := r.containerRunning(ctx, t.StopContainer)
+		if err != nil {
+			return false, "", 0, 0, err
+		}
+		if running {
+			if out, err := r.cmd.Run(ctx, "docker", "stop", t.StopContainer); err != nil {
+				return false, "", 0, 0, fmt.Errorf("stop container %s: %w (%s)", t.StopContainer, err, strings.TrimSpace(string(out)))
+			}
+			slog.Info("stopped container for backup", "target", t.Name, "container", t.StopContainer)
+			defer func() {
+				if out, err := r.cmd.Run(context.WithoutCancel(ctx), "docker", "start", t.StopContainer); err != nil {
+					slog.Error("failed to restart container after backup", "target", t.Name, "container", t.StopContainer, "error", err)
+					retErr = errors.Join(retErr, fmt.Errorf("restart container %s: %w (%s)", t.StopContainer, err, strings.TrimSpace(string(out))))
+					return
+				}
+				slog.Info("restarted container after backup", "target", t.Name, "container", t.StopContainer)
+			}()
+		}
 	}
 
 	var snapshots []archiveEntry
@@ -507,7 +528,7 @@ func (r *Runner) runFilesystemTarget(ctx context.Context, spec Spec, t Target, s
 		snapshots = append(snapshots, archiveEntry{archivePath: arcPath, diskPath: snapFile})
 	}
 
-	size, err := r.buildTarGz(stagedArchive, dir, snapshots, files, paths, t.Excludes)
+	size, err = r.buildTarGz(stagedArchive, dir, snapshots, files, paths, t.Excludes)
 	if err != nil {
 		return false, "", maxAttempts, 0, fmt.Errorf("create archive %s: %w", t.Archive, err)
 	}

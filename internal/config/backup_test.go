@@ -58,6 +58,7 @@ backup:
     - name: app-db
       archive: "{{.Host}}-app.tar.gz"
       optional: true
+      stop_container: "{{.Host}}-app"
       dir: "{{.Vars.app_dir}}"
       sqlite:
         - "{{.Vars.app_dir}}/app.db"
@@ -118,7 +119,7 @@ backup:
 	if len(spec.Targets) != 4 {
 		t.Fatalf("expected 4 targets (app-db, pg, base, host-only), got %d: %+v", len(spec.Targets), spec.Targets)
 	}
-	if spec.Targets[0].Dir != "/srv/custom" || spec.Targets[0].Archive != "mini-server-app.tar.gz" {
+	if spec.Targets[0].Dir != "/srv/custom" || spec.Targets[0].Archive != "mini-server-app.tar.gz" || spec.Targets[0].StopContainer != "mini-server-app" {
 		t.Fatalf("unexpected app target: %+v", spec.Targets[0])
 	}
 	if spec.Targets[1].DockerPostgres == nil || spec.Targets[1].DockerPostgres.Container != "mini-server-pg" {
