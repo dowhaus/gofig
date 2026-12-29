@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/dowhaus/gofig/compare/v0.18.0...v0.19.0) (2026-12-29)
+
+
+### Features
+
+* **backup:** support stop_container on filesystem backup targets ([#71](https://github.com/dowhaus/gofig/issues/71)) ([9a59e8d](https://github.com/dowhaus/gofig/commit/9a59e8dd0b2a82e183ddabf59b57a3160f7f4e09))
+
 ## [0.18.0](https://github.com/dowhaus/gofig/compare/v0.17.0...v0.18.0) (2026-12-28)
 
 
