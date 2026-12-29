@@ -88,7 +88,7 @@ type roleSpec struct {
 }
 
 // Def is one declared resource. Exactly one of File, Exec, Service, Pkg,
-// GitHubRelease, or Compose is set.
+// GitHubRelease, Compose, or HomeAssistant is set.
 type Def struct {
 	ID            string                  `yaml:"id"`
 	When          string                  `yaml:"when"`
@@ -98,6 +98,7 @@ type Def struct {
 	Pkg           *resource.Pkg           `yaml:"pkg"`
 	GitHubRelease *resource.GitHubRelease `yaml:"github_release"`
 	Compose       *resource.Compose       `yaml:"compose"`
+	HomeAssistant *resource.HomeAssistant `yaml:"homeassistant"`
 }
 
 type Facts struct {
@@ -439,13 +440,14 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		def.Pkg != nil,
 		def.GitHubRelease != nil,
 		def.Compose != nil,
+		def.HomeAssistant != nil,
 	} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose", def.ID)
+		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose, homeassistant", def.ID)
 	}
 
 	var fields []*string
@@ -499,6 +501,20 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		}
 		chosen = &c
 		fields = []*string{&c.File, &c.EnvFile}
+	case def.HomeAssistant != nil:
+		h := *def.HomeAssistant
+		if def.ID != "" {
+			h.IDField = def.ID
+		}
+		if len(h.EnvFiles) > 0 {
+			h.EnvFiles = append([]string(nil), h.EnvFiles...)
+		}
+		chosen = &h
+		fields = make([]*string, 0, 2+len(h.EnvFiles))
+		fields = append(fields, &h.Config, &h.EnvFile)
+		for i := range h.EnvFiles {
+			fields = append(fields, &h.EnvFiles[i])
+		}
 	}
 
 	if err := renderFields(def.ID, facts, fields...); err != nil {
