@@ -420,14 +420,20 @@ roles:
       compose:
         file: "/srv/{{.Host}}/compose.yaml"
         env_file: "/srv/{{.Host}}/.env"
+    - id: app-ha
+      homeassistant:
+        config: "/config/{{.Host}}/hasync.yaml"
+        env_file: "/config/{{.Host}}/hass.env"
+        env_files:
+          - "/config/{{.Host}}/extra.env"
 `
 
 	rs, err := loadSpec(t, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 6 {
-		t.Fatalf("got %d resources, want 6", len(rs))
+	if len(rs) != 7 {
+		t.Fatalf("got %d resources, want 7", len(rs))
 	}
 
 	pkg := rs[0].(*resource.Pkg)
@@ -453,6 +459,10 @@ roles:
 	comp := rs[5].(*resource.Compose)
 	if comp.File != "/srv/host-1/compose.yaml" || comp.EnvFile != "/srv/host-1/.env" {
 		t.Fatalf("compose = %+v", comp)
+	}
+	haRes := rs[6].(*resource.HomeAssistant)
+	if haRes.Config != "/config/host-1/hasync.yaml" || haRes.EnvFile != "/config/host-1/hass.env" || len(haRes.EnvFiles) != 1 || haRes.EnvFiles[0] != "/config/host-1/extra.env" {
+		t.Fatalf("homeassistant = %+v", haRes)
 	}
 }
 
