@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/dowhaus/gofig/compare/v0.19.0...v0.20.0) (2026-12-30)
+
+
+### Features
+
+* **homeassistant:** merge hasync reconciler as native resource ([#73](https://github.com/dowhaus/gofig/issues/73)) ([ff6eaaf](https://github.com/dowhaus/gofig/commit/ff6eaaff69ab8748fb47386d817c527893353643))
+
 ## [0.19.0](https://github.com/dowhaus/gofig/compare/v0.18.0...v0.19.0) (2026-12-29)
 
 
