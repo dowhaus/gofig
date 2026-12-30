@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/dowhaus/gofig/compare/v0.20.0...v0.21.0) (2026-12-30)
+
+
+### Features
+
+* **synowebapi:** add native Synology WebAPI resource ([#75](https://github.com/dowhaus/gofig/issues/75)) ([c9f3abe](https://github.com/dowhaus/gofig/commit/c9f3abe81324b6186d8ecaffc94791ae8852c111))
+
 ## [0.20.0](https://github.com/dowhaus/gofig/compare/v0.19.0...v0.20.0) (2026-12-30)
 
 
