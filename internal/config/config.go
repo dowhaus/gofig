@@ -88,7 +88,7 @@ type roleSpec struct {
 }
 
 // Def is one declared resource. Exactly one of File, Exec, Service, Pkg,
-// GitHubRelease, Compose, or HomeAssistant is set.
+// GitHubRelease, Compose, HomeAssistant, or SynoWebAPI is set.
 type Def struct {
 	ID            string                  `yaml:"id"`
 	When          string                  `yaml:"when"`
@@ -99,6 +99,7 @@ type Def struct {
 	GitHubRelease *resource.GitHubRelease `yaml:"github_release"`
 	Compose       *resource.Compose       `yaml:"compose"`
 	HomeAssistant *resource.HomeAssistant `yaml:"homeassistant"`
+	SynoWebAPI    *resource.SynoWebAPI    `yaml:"synowebapi"`
 }
 
 type Facts struct {
@@ -441,13 +442,14 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		def.GitHubRelease != nil,
 		def.Compose != nil,
 		def.HomeAssistant != nil,
+		def.SynoWebAPI != nil,
 	} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose, homeassistant", def.ID)
+		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose, homeassistant, synowebapi", def.ID)
 	}
 
 	var fields []*string
@@ -515,6 +517,23 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		for i := range h.EnvFiles {
 			fields = append(fields, &h.EnvFiles[i])
 		}
+	case def.SynoWebAPI != nil:
+		sw := *def.SynoWebAPI
+		if def.ID != "" {
+			sw.IDField = def.ID
+		}
+		if len(sw.PreserveKeys) > 0 {
+			sw.PreserveKeys = append([]string(nil), sw.PreserveKeys...)
+		}
+		if sw.Params != nil {
+			rendered, err := renderAnyMap(def.ID, facts, sw.Params)
+			if err != nil {
+				return nil, err
+			}
+			sw.Params = rendered
+		}
+		chosen = &sw
+		fields = []*string{&sw.API, &sw.GetMethod, &sw.SetMethod}
 	}
 
 	if err := renderFields(def.ID, facts, fields...); err != nil {
@@ -601,3 +620,29 @@ func insideRepo(repoDir, target string) bool {
 
 // Truthy is exported for tests and for future custom facts.
 func Truthy(v any) bool { return truthy(v) }
+
+func renderAnyMap(id string, facts Facts, in map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		rv, err := renderAnyValue(id, facts, v)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = rv
+	}
+	return out, nil
+}
+
+func renderAnyValue(id string, facts Facts, v any) (any, error) {
+	switch x := v.(type) {
+	case string:
+		if !strings.Contains(x, "{{") {
+			return x, nil
+		}
+		return executeTemplate(id, "resource "+id, x, facts)
+	case map[string]any:
+		return renderAnyMap(id, facts, x)
+	default:
+		return v, nil
+	}
+}

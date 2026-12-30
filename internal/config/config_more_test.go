@@ -426,14 +426,25 @@ roles:
         env_file: "/config/{{.Host}}/hass.env"
         env_files:
           - "/config/{{.Host}}/extra.env"
+    - id: app-syno
+      synowebapi:
+        api: "SYNO.LogCenter.Client"
+        version: 1
+        preserve_keys: [app_filter]
+        params:
+          enable: true
+          protocol: tcp
+          server: "syslog.{{.Vars.domain}}"
+          app_filter:
+            Disk: true
 `
 
 	rs, err := loadSpec(t, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 7 {
-		t.Fatalf("got %d resources, want 7", len(rs))
+	if len(rs) != 8 {
+		t.Fatalf("got %d resources, want 8", len(rs))
 	}
 
 	pkg := rs[0].(*resource.Pkg)
@@ -463,6 +474,28 @@ roles:
 	haRes := rs[6].(*resource.HomeAssistant)
 	if haRes.Config != "/config/host-1/hasync.yaml" || haRes.EnvFile != "/config/host-1/hass.env" || len(haRes.EnvFiles) != 1 || haRes.EnvFiles[0] != "/config/host-1/extra.env" {
 		t.Fatalf("homeassistant = %+v", haRes)
+	}
+	synoRes := rs[7].(*resource.SynoWebAPI)
+	if synoRes.API != "SYNO.LogCenter.Client" || synoRes.Params["server"] != "syslog.dowhaus.com" || synoRes.Params["protocol"] != "tcp" {
+		t.Fatalf("synowebapi = %+v", synoRes)
+	}
+}
+
+func TestLoadSynoWebAPITemplateError(t *testing.T) {
+	spec := `version: 1
+hosts:
+  host-1:
+    roles: [syno]
+roles:
+  syno:
+    - id: bad-syno
+      synowebapi:
+        api: SYNO.Test
+        params:
+          server: "{{.Vars.missing}}"
+`
+	if _, err := loadSpec(t, spec); err == nil {
+		t.Fatal("expected error for missing template var in synowebapi params")
 	}
 }
 
