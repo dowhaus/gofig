@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.0](https://github.com/dowhaus/gofig/compare/v0.21.0...v0.22.0) (2026-12-31)
+
+
+### Features
+
+* **ha-call:** add ha-call subcommand for Home Assistant service hooks ([#78](https://github.com/dowhaus/gofig/issues/78)) ([7d018fb](https://github.com/dowhaus/gofig/commit/7d018fbfbd19c48f6747a61aeecfc4df933f028d))
+* **homeassistant:** reconcile OAuth2 application credentials ([#77](https://github.com/dowhaus/gofig/issues/77)) ([46a35a9](https://github.com/dowhaus/gofig/commit/46a35a9606971a70c2463a638a998569fb380f29))
+
 ## [0.21.0](https://github.com/dowhaus/gofig/compare/v0.20.0...v0.21.0) (2026-12-30)
 
 
