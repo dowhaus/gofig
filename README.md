@@ -52,6 +52,7 @@ default apprun dry-run mode, not a gofig-specific `--dry-run` flag.
 | `gofig doctor` | Check config, identity, deploy key, `git`, `ssh`, `systemctl`, and `sshd -t`. |
 | `gofig backup [-u] [--target <name>] [--backup-config <file>]` | Plan or run declarative host backups (SQLite `.backup` with lock timeout/retries, Docker Postgres dumps, tar archives, and retention pruning). |
 | `gofig self-update [-u]` | Check GitHub Releases for a newer `gofig` binary; with `-u`, verify SHA-256 checksum and atomically replace the running binary. |
+| `gofig ha-call [-u] --env-file <file> -s <domain.service> [--data k=v]` | Call Home Assistant services in order (e.g. from `reload:` hooks). Reads `HASS_URL`/`HASS_TOKEN` from the environment or `--env-file`; skips with a warning when missing unless `--strict`. `--data` values that parse as JSON are sent typed. |
 
 Global flags: `--config-dir`, `--bucket`, `--key`, `-y`. apprun also provides
 `--config` for an appconf config file, `--env`, `--update` / `-u`,

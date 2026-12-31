@@ -40,18 +40,37 @@ of Puppet and Chef. Added features require a reason that is written here first.
 4. Files are written to a temp file, synced, then renamed. The filebucket is
    written and synced BEFORE the target is touched.
 5. Fail fast, but print everything that already changed before exiting.
-6. The CLI defaults to dry-run. `init`, `sync`, `run`, `revert`, `gc`, and
-   `self-update` write only with `-u` / `--update`; `history` and `doctor` are
-   always read-only. There is no `--dry-run` flag.
+6. The CLI defaults to dry-run. `init`, `sync`, `run`, `revert`, `gc`,
+   `self-update`, `backup`, and `ha-call` write only with `-u` / `--update`;
+   `history` and `doctor` are always read-only. There is no `--dry-run` flag.
 7. The config checkout is a managed mirror updated explicitly by `gofig sync`.
    `gofig sync -u` hard-resets it to the upstream commit and removes untracked
    files. `gofig run` reads only the local config directory and never touches
    git or the network, so convergence works offline.
 
-## Resource set (v0.1)
+## Resource set
 
-`file`, `exec`, `service`. `package` is v0.2 and must batch all packages into
-one `apt-get` call — Puppet's per-package calls are slow and racy.
+Executed in fixed phases (files → packages → services → exec), declaration
+order within a phase.
+
+| Type | Phase | Purpose |
+|---|---|---|
+| `file` | files | Content/template/`age`-decrypted files with mode/owner, bucketed before write; `reload:`/`post_reload:` hooks. |
+| `github_release` | files | Checksum-verified release binaries pinned by version. |
+| `pkg` | packages | OS packages via the detected manager (`apt-get`, `apk`, `dnf`, `yum`, `synopkg`). Batched into one install call except where the manager can't (`synopkg`). |
+| `service` | services | systemd unit state. |
+| `compose` | services | Docker Compose stacks. |
+| `exec` | exec | Escape hatch; exactly one guard. |
+| `homeassistant` | exec | Home Assistant settings over its WebSocket/REST APIs (integrations, Assist, exposures, aliases, areas). Replaced the standalone `hasync` binary. |
+| `synowebapi` | exec | Synology DSM settings via `synowebapi` get → compare → merge → set. |
+
+Add a native type when the same `exec`/script pattern repeats across roles, or
+when a shell guard can't express a read-only `Check()` cleanly. API-backed types
+still obey contract 1: `Check()` only reads.
+
+`gofig ha-call` is a CLI helper, not a resource: `reload:` hooks call it to
+invoke Home Assistant services so file-change hooks don't need hand-rolled
+`curl`.
 
 ## When to stop using this
 

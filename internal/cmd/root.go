@@ -26,6 +26,7 @@ func RootCmd(c *apprun.Cmd) func() error {
 	c.AddSubCommand("secrets", "manage least-privilege age recipients for config repo secrets", secretsCmd)
 	c.AddSubCommand("backup", "back up configured host databases and files (use -u to write)", backupCmd)
 	c.AddSubCommand("self-update", "check for or install the latest gofig release (use -u to write)", selfUpdateCmd)
+	c.AddSubCommand("ha-call", "call Home Assistant services, e.g. from reload hooks (use -u to write)", haCallCmd)
 
 	// No root action: bare `gofig` prints help.
 	return nil
