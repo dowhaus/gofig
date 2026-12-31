@@ -19,8 +19,9 @@ import (
 )
 
 // HomeAssistant declaratively reconciles Home Assistant settings via its live
-// WebSocket and REST APIs (integrations, discovery ignores, subentries, Assist
-// pipelines, conversation exposures, aliases, areas, and opt-in entity cleanup).
+// WebSocket and REST APIs (application credentials, integrations, discovery
+// ignores, subentries, Assist pipelines, conversation exposures, aliases,
+// areas, and opt-in entity cleanup).
 type HomeAssistant struct {
 	IDField  string   `yaml:"id"`
 	Config   string   `yaml:"config"`

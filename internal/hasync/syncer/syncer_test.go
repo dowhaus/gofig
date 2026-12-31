@@ -32,6 +32,13 @@ type fakeClient struct {
 	removeErr     error
 	listStateErr  error
 
+	appCreds          []ha.ApplicationCredential
+	listAppCredsErr   error
+	createAppCredErr  error
+	deleteAppCredErr  error
+	createdAppCreds   []ha.ApplicationCredentialInput
+	deletedAppCredIDs []string
+
 	configEntries       []ha.ConfigEntry
 	flowProgress        []ha.FlowProgress
 	subentries          []ha.Subentry
@@ -198,6 +205,36 @@ func (f *fakeClient) ListStates(context.Context) ([]ha.EntityState, error) {
 		return nil, f.listStateErr
 	}
 	return f.states, nil
+}
+
+func (f *fakeClient) ListApplicationCredentials(context.Context) ([]ha.ApplicationCredential, error) {
+	if f.listAppCredsErr != nil {
+		return nil, f.listAppCredsErr
+	}
+	return f.appCreds, nil
+}
+
+func (f *fakeClient) CreateApplicationCredential(_ context.Context, cred ha.ApplicationCredentialInput) (*ha.ApplicationCredential, error) {
+	if f.createAppCredErr != nil {
+		return nil, f.createAppCredErr
+	}
+	f.createdAppCreds = append(f.createdAppCreds, cred)
+	return &ha.ApplicationCredential{
+		ID:           cred.Domain + "." + cred.ClientID,
+		Domain:       cred.Domain,
+		ClientID:     cred.ClientID,
+		ClientSecret: cred.ClientSecret,
+		AuthDomain:   cred.AuthDomain,
+		Name:         cred.Name,
+	}, nil
+}
+
+func (f *fakeClient) DeleteApplicationCredential(_ context.Context, id string) error {
+	if f.deleteAppCredErr != nil {
+		return f.deleteAppCredErr
+	}
+	f.deletedAppCredIDs = append(f.deletedAppCredIDs, id)
+	return nil
 }
 
 func (f *fakeClient) ListConfigEntries(context.Context, string) ([]ha.ConfigEntry, error) {
@@ -1189,5 +1226,135 @@ func TestReconcileDiscovery(t *testing.T) {
 		return s.Run(ctx)
 	}(); err == nil {
 		t.Fatal("expected listEntriesErr")
+	}
+}
+
+func TestApplicationCredentialsReconcile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Create (dry-run then update) + verify client_secret is never printed
+	createCfg := &config.Config{
+		ApplicationCredentials: []config.ApplicationCredentialConfig{
+			{Domain: "home_connect", Name: "Home Assistant", ClientID: "cid-1", ClientSecret: "super-secret-value"},
+		},
+	}
+	fcDry := &fakeClient{}
+	var outDry bytes.Buffer
+	sumDry := runSummary(t)
+	sDry, err := syncer.New(fcDry, createCfg, syncer.WithDiff(true), syncer.WithOutput(&outDry), syncer.WithSummary(sumDry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sDry.Run(ctx); err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	if !strings.Contains(outDry.String(), "+ application_credential home_connect (Home Assistant)") ||
+		strings.Contains(outDry.String(), "super-secret-value") ||
+		len(fcDry.createdAppCreds) != 0 {
+		t.Fatalf("unexpected dry-run output=%q created=%+v", outDry.String(), fcDry.createdAppCreds)
+	}
+
+	fcCreate := &fakeClient{}
+	sCreate, _ := syncer.New(fcCreate, createCfg, syncer.WithUpdate(true))
+	if err := sCreate.Run(ctx); err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+	if len(fcCreate.createdAppCreds) != 1 || fcCreate.createdAppCreds[0].ClientID != "cid-1" || sCreate.Counter("created") != 1 {
+		t.Fatalf("unexpected created creds: %+v", fcCreate.createdAppCreds)
+	}
+
+	// Already in sync (no drift)
+	fcSync := &fakeClient{
+		appCreds: []ha.ApplicationCredential{
+			{ID: "home_connect.cid-1", Domain: "home_connect", Name: "Home Assistant", ClientID: "cid-1", ClientSecret: "super-secret-value"},
+		},
+	}
+	sSync, _ := syncer.New(fcSync, createCfg, syncer.WithUpdate(true))
+	if err := sSync.Run(ctx); err != nil {
+		t.Fatalf("in-sync failed: %v", err)
+	}
+	if sSync.Counter("drift") != 0 || len(fcSync.createdAppCreds) != 0 || len(fcSync.deletedAppCredIDs) != 0 {
+		t.Fatalf("expected no changes, got drift=%d created=%v deleted=%v", sSync.Counter("drift"), fcSync.createdAppCreds, fcSync.deletedAppCredIDs)
+	}
+
+	// Drift via client_secret + name (matched by client_id), client_id (matched by auth_domain), and auth_domain (matched by name)
+	driftCfg := &config.Config{
+		ApplicationCredentials: []config.ApplicationCredentialConfig{
+			{Domain: "home_connect", Name: "New Name", ClientID: "cid-1", ClientSecret: "new-secret"},
+			{Domain: "spotify", ClientID: "cid-new", ClientSecret: "sp-sec", AuthDomain: "spotify_auth"},
+			{Domain: "nest", Name: "Nest Cred", ClientID: "cid-nest", ClientSecret: "n-sec", AuthDomain: "nest_v2"},
+		},
+	}
+	liveDrift := []ha.ApplicationCredential{
+		{ID: "hc-1", Domain: "home_connect", Name: "Old Name", ClientID: "cid-1", ClientSecret: "old-secret"},
+		{ID: "sp-1", Domain: "spotify", ClientID: "cid-old", ClientSecret: "sp-sec", AuthDomain: "spotify_auth"},
+		{ID: "ne-1", Domain: "nest", Name: "Nest Cred", ClientID: "cid-nest", ClientSecret: "n-sec", AuthDomain: "nest_v1"},
+	}
+
+	// Dry-run drift does not mutate or leak secrets
+	fcDriftDry := &fakeClient{appCreds: append([]ha.ApplicationCredential(nil), liveDrift...)}
+	var outDrift bytes.Buffer
+	sDriftDry, _ := syncer.New(fcDriftDry, driftCfg, syncer.WithDiff(true), syncer.WithOutput(&outDrift))
+	if err := sDriftDry.Run(ctx); err != nil {
+		t.Fatalf("drift dry-run failed: %v", err)
+	}
+	gotDrift := outDrift.String()
+	if !strings.Contains(gotDrift, "client_secret") ||
+		!strings.Contains(gotDrift, `name: "Old Name" -> "New Name"`) ||
+		!strings.Contains(gotDrift, "client_id") ||
+		!strings.Contains(gotDrift, `auth_domain: "nest_v1" -> "nest_v2"`) ||
+		strings.Contains(gotDrift, "new-secret") ||
+		strings.Contains(gotDrift, "old-secret") ||
+		len(fcDriftDry.deletedAppCredIDs) != 0 {
+		t.Fatalf("unexpected drift dry-run output=%q deleted=%v", gotDrift, fcDriftDry.deletedAppCredIDs)
+	}
+
+	// Update replaces drifted credentials (delete + create)
+	fcDriftUpd := &fakeClient{appCreds: append([]ha.ApplicationCredential(nil), liveDrift...)}
+	sDriftUpd, _ := syncer.New(fcDriftUpd, driftCfg, syncer.WithUpdate(true))
+	if err := sDriftUpd.Run(ctx); err != nil {
+		t.Fatalf("drift update failed: %v", err)
+	}
+	if len(fcDriftUpd.deletedAppCredIDs) != 3 || len(fcDriftUpd.createdAppCreds) != 3 || sDriftUpd.Counter("updated") != 3 {
+		t.Fatalf("unexpected drift update deleted=%v created=%v updated=%d", fcDriftUpd.deletedAppCredIDs, fcDriftUpd.createdAppCreds, sDriftUpd.Counter("updated"))
+	}
+
+	// Error paths
+	errCases := []struct {
+		name string
+		fc   *fakeClient
+	}{
+		{
+			name: "list error",
+			fc:   &fakeClient{listAppCredsErr: errors.New("list boom")},
+		},
+		{
+			name: "create error",
+			fc:   &fakeClient{createAppCredErr: errors.New("create boom")},
+		},
+		{
+			name: "delete error on replace",
+			fc: &fakeClient{
+				appCreds:         []ha.ApplicationCredential{{ID: "hc-1", Domain: "home_connect", Name: "Home Assistant", ClientID: "cid-1", ClientSecret: "old"}},
+				deleteAppCredErr: errors.New("in use"),
+			},
+		},
+		{
+			name: "recreate error on replace",
+			fc: &fakeClient{
+				appCreds:         []ha.ApplicationCredential{{ID: "hc-1", Domain: "home_connect", Name: "Home Assistant", ClientID: "cid-1", ClientSecret: "old"}},
+				createAppCredErr: errors.New("recreate boom"),
+			},
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := syncer.New(tc.fc, createCfg, syncer.WithUpdate(true))
+			if err := s.Run(ctx); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
 	}
 }

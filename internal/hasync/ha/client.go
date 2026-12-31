@@ -39,6 +39,9 @@ type Client interface {
 	UpdateDeviceArea(ctx context.Context, deviceID string, areaID *string) error
 	RemoveEntity(ctx context.Context, entityID string) error
 	ListStates(ctx context.Context) ([]EntityState, error)
+	ListApplicationCredentials(ctx context.Context) ([]ApplicationCredential, error)
+	CreateApplicationCredential(ctx context.Context, cred ApplicationCredentialInput) (*ApplicationCredential, error)
+	DeleteApplicationCredential(ctx context.Context, id string) error
 	ListConfigEntries(ctx context.Context, domain string) ([]ConfigEntry, error)
 	ListConfigFlowProgress(ctx context.Context) ([]FlowProgress, error)
 	IgnoreConfigFlow(ctx context.Context, flowID, title string) error
@@ -52,6 +55,25 @@ type Client interface {
 	SubmitSubentryFlow(ctx context.Context, flowID string, data map[string]any) (*FlowResponse, error)
 	AbortSubentryFlow(ctx context.Context, flowID string) error
 	Close() error
+}
+
+// ApplicationCredential represents an OAuth2 application credential from application_credentials/list.
+type ApplicationCredential struct {
+	ID           string `json:"id"`
+	Domain       string `json:"domain"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	AuthDomain   string `json:"auth_domain,omitempty"`
+	Name         string `json:"name,omitempty"`
+}
+
+// ApplicationCredentialInput holds fields sent to application_credentials/create.
+type ApplicationCredentialInput struct {
+	Domain       string `json:"domain"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	AuthDomain   string `json:"auth_domain,omitempty"`
+	Name         string `json:"name,omitempty"`
 }
 
 // ConfigEntry represents a Home Assistant config entry from config_entries/get.
@@ -387,6 +409,41 @@ func (c *client) ListStates(ctx context.Context) ([]EntityState, error) {
 		return nil, err
 	}
 	return states, nil
+}
+
+func (c *client) ListApplicationCredentials(ctx context.Context) ([]ApplicationCredential, error) {
+	var out []ApplicationCredential
+	if err := c.call(ctx, map[string]any{"type": "application_credentials/list"}, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *client) CreateApplicationCredential(ctx context.Context, cred ApplicationCredentialInput) (*ApplicationCredential, error) {
+	req := map[string]any{
+		"type":          "application_credentials/create",
+		"domain":        cred.Domain,
+		"client_id":     cred.ClientID,
+		"client_secret": cred.ClientSecret,
+	}
+	if cred.AuthDomain != "" {
+		req["auth_domain"] = cred.AuthDomain
+	}
+	if cred.Name != "" {
+		req["name"] = cred.Name
+	}
+	var out ApplicationCredential
+	if err := c.call(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *client) DeleteApplicationCredential(ctx context.Context, id string) error {
+	return c.call(ctx, map[string]any{
+		"type":                       "application_credentials/delete",
+		"application_credentials_id": id,
+	}, nil)
 }
 
 func (c *client) ListConfigEntries(ctx context.Context, domain string) ([]ConfigEntry, error) {

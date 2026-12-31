@@ -138,6 +138,32 @@ func TestClientWebSocketAndREST(t *testing.T) {
 					"id": id, "type": "result", "success": true,
 					"result": []map[string]any{{"entry_id": "e1", "domain": "litellm", "title": "llm.dowhaus.com", "state": "loaded"}},
 				})
+			case "application_credentials/list":
+				_ = wsjson.Write(ctx, conn, map[string]any{
+					"id": id, "type": "result", "success": true,
+					"result": []map[string]any{{
+						"id":            "home_connect.cid1",
+						"domain":        "home_connect",
+						"client_id":     "cid1",
+						"client_secret": "sec1",
+						"auth_domain":   "home_connect",
+						"name":          "Home Assistant",
+					}},
+				})
+			case "application_credentials/create":
+				_ = wsjson.Write(ctx, conn, map[string]any{
+					"id": id, "type": "result", "success": true,
+					"result": map[string]any{
+						"id":            "home_connect.cid2",
+						"domain":        req["domain"],
+						"client_id":     req["client_id"],
+						"client_secret": req["client_secret"],
+						"auth_domain":   req["auth_domain"],
+						"name":          req["name"],
+					},
+				})
+			case "application_credentials/delete":
+				_ = wsjson.Write(ctx, conn, map[string]any{"id": id, "type": "result", "success": true})
 			case "config_entries/flow/progress":
 				_ = wsjson.Write(ctx, conn, map[string]any{
 					"id": id, "type": "result", "success": true,
@@ -260,6 +286,23 @@ func TestClientWebSocketAndREST(t *testing.T) {
 	if err != nil || len(states) != 1 || !states[0].Attributes.Restored {
 		t.Fatalf("ListStates failed: %+v err=%v", states, err)
 	}
+	creds, err := c.ListApplicationCredentials(ctx)
+	if err != nil || len(creds) != 1 || creds[0].ID != "home_connect.cid1" || creds[0].ClientSecret != "sec1" {
+		t.Fatalf("ListApplicationCredentials failed: %+v err=%v", creds, err)
+	}
+	createdCred, err := c.CreateApplicationCredential(ctx, ha.ApplicationCredentialInput{
+		Domain:       "home_connect",
+		ClientID:     "cid2",
+		ClientSecret: "sec2",
+		AuthDomain:   "home_connect",
+		Name:         "Dishwasher",
+	})
+	if err != nil || createdCred.ID != "home_connect.cid2" || createdCred.Name != "Dishwasher" {
+		t.Fatalf("CreateApplicationCredential failed: %+v err=%v", createdCred, err)
+	}
+	if err := c.DeleteApplicationCredential(ctx, "home_connect.cid2"); err != nil {
+		t.Fatalf("DeleteApplicationCredential failed: %v", err)
+	}
 	entries, err := c.ListConfigEntries(ctx, "litellm")
 	if err != nil || len(entries) != 1 || entries[0].EntryID != "e1" {
 		t.Fatalf("ListConfigEntries failed: %+v err=%v", entries, err)
@@ -335,6 +378,15 @@ func TestClientErrorPaths(t *testing.T) {
 	}
 	if _, err := c.ListStates(ctx); err == nil {
 		t.Fatal("expected 403 error from ListStates")
+	}
+	if _, err := c.ListApplicationCredentials(ctx); err == nil {
+		t.Fatal("expected auth_invalid error from ListApplicationCredentials")
+	}
+	if _, err := c.CreateApplicationCredential(ctx, ha.ApplicationCredentialInput{Domain: "home_connect", ClientID: "c", ClientSecret: "s"}); err == nil {
+		t.Fatal("expected auth_invalid error from CreateApplicationCredential")
+	}
+	if err := c.DeleteApplicationCredential(ctx, "id1"); err == nil {
+		t.Fatal("expected auth_invalid error from DeleteApplicationCredential")
 	}
 	if _, err := c.ListConfigEntries(ctx, "wyoming"); err == nil {
 		t.Fatal("expected auth_invalid error from ListConfigEntries")

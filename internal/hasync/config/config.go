@@ -18,17 +18,28 @@ const defaultTimeoutSeconds = 15
 
 // Config holds the declarative Home Assistant reconciliation manifest.
 type Config struct {
-	URL             string              `json:"url,omitempty" yaml:"url,omitempty"`
-	TimeoutSeconds  int                 `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
-	Integrations    []IntegrationConfig `json:"integrations,omitempty" yaml:"integrations,omitempty"`
-	Ignore          []IgnoreFlowConfig  `json:"ignore,omitempty" yaml:"ignore,omitempty"`
-	ReportUnmanaged bool                `json:"report_unmanaged,omitempty" yaml:"report_unmanaged,omitempty"`
-	Subentries      []SubentryConfig    `json:"subentries,omitempty" yaml:"subentries,omitempty"`
-	Assist          *AssistConfig       `json:"assist,omitempty" yaml:"assist,omitempty"`
-	Expose          *ExposeConfig       `json:"expose,omitempty" yaml:"expose,omitempty"`
-	Aliases         map[string][]string `json:"aliases,omitempty" yaml:"aliases,omitempty"`
-	Areas           map[string]string   `json:"areas,omitempty" yaml:"areas,omitempty"`
-	Cleanup         *CleanupConfig      `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
+	URL                    string                        `json:"url,omitempty" yaml:"url,omitempty"`
+	TimeoutSeconds         int                           `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
+	ApplicationCredentials []ApplicationCredentialConfig `json:"application_credentials,omitempty" yaml:"application_credentials,omitempty"`
+	Integrations           []IntegrationConfig           `json:"integrations,omitempty" yaml:"integrations,omitempty"`
+	Ignore                 []IgnoreFlowConfig            `json:"ignore,omitempty" yaml:"ignore,omitempty"`
+	ReportUnmanaged        bool                          `json:"report_unmanaged,omitempty" yaml:"report_unmanaged,omitempty"`
+	Subentries             []SubentryConfig              `json:"subentries,omitempty" yaml:"subentries,omitempty"`
+	Assist                 *AssistConfig                 `json:"assist,omitempty" yaml:"assist,omitempty"`
+	Expose                 *ExposeConfig                 `json:"expose,omitempty" yaml:"expose,omitempty"`
+	Aliases                map[string][]string           `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+	Areas                  map[string]string             `json:"areas,omitempty" yaml:"areas,omitempty"`
+	Cleanup                *CleanupConfig                `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
+}
+
+// ApplicationCredentialConfig ensures an OAuth2 application credential exists
+// in Home Assistant's application_credentials store.
+type ApplicationCredentialConfig struct {
+	Domain       string `json:"domain" yaml:"domain"`
+	Name         string `json:"name,omitempty" yaml:"name,omitempty"`
+	ClientID     string `json:"client_id" yaml:"client_id"`
+	ClientSecret string `json:"client_secret" yaml:"client_secret"`
+	AuthDomain   string `json:"auth_domain,omitempty" yaml:"auth_domain,omitempty"`
 }
 
 // IgnoreFlowConfig ignores discovered Home Assistant config flows matching Domain and optional Title.
@@ -125,7 +136,7 @@ func LoadFile(path string) (*Config, error) {
 }
 
 func hasManifestKeys(appCfg *appconf.Config) bool {
-	for _, key := range []string{"integrations", "ignore", "report_unmanaged", "subentries", "assist", "expose", "aliases", "areas", "cleanup"} {
+	for _, key := range []string{"application_credentials", "integrations", "ignore", "report_unmanaged", "subentries", "assist", "expose", "aliases", "areas", "cleanup"} {
 		if raw, ok := appCfg.Get(key); ok && raw != nil {
 			return true
 		}
@@ -142,6 +153,9 @@ func FromAppConf(appCfg *appconf.Config) (*Config, error) {
 		URL:             strings.TrimSpace(appCfg.GetString("url")),
 		TimeoutSeconds:  appCfg.GetInt("timeout_seconds"),
 		ReportUnmanaged: appCfg.GetBool("report_unmanaged"),
+	}
+	if err := decodeField(appCfg, "application_credentials", &cfg.ApplicationCredentials); err != nil {
+		return nil, fmt.Errorf("parsing application_credentials: %w", err)
 	}
 	if err := decodeField(appCfg, "integrations", &cfg.Integrations); err != nil {
 		return nil, fmt.Errorf("parsing integrations: %w", err)
@@ -199,6 +213,17 @@ func decodeField(appCfg *appconf.Config, key string, dst any) error {
 func (c *Config) validate() error {
 	if c.TimeoutSeconds < 1 {
 		return fmt.Errorf("timeout_seconds must be positive, got %d", c.TimeoutSeconds)
+	}
+	for i, ac := range c.ApplicationCredentials {
+		if strings.TrimSpace(ac.Domain) == "" {
+			return fmt.Errorf("application_credentials[%d]: domain is required", i)
+		}
+		if strings.TrimSpace(ac.ClientID) == "" {
+			return fmt.Errorf("application_credentials[%d]: client_id is required", i)
+		}
+		if strings.TrimSpace(ac.ClientSecret) == "" {
+			return fmt.Errorf("application_credentials[%d]: client_secret is required", i)
+		}
 	}
 	for i, ic := range c.Integrations {
 		if strings.TrimSpace(ic.Domain) == "" {
@@ -315,12 +340,35 @@ func LookupEnv(key string, envMap map[string]string, getenv func(string) string)
 	return strings.TrimSpace(envMap[key])
 }
 
-// ExpandConfigEnv expands ${VAR} and $VAR references inside integration titles,
-// data maps, step maps, ignore titles, and subentry titles/data using getenv
-// and envMap. Returns an error if any referenced variable is unset or empty.
+// ExpandConfigEnv expands ${VAR} and $VAR references inside application
+// credentials, integration titles, data maps, step maps, ignore titles, and
+// subentry titles/data using getenv and envMap. Returns an error if any
+// referenced variable is unset or empty.
 func ExpandConfigEnv(cfg *Config, envMap map[string]string, getenv func(string) string) error {
 	if cfg == nil {
 		return nil
+	}
+	for i := range cfg.ApplicationCredentials {
+		name, err := expandString(cfg.ApplicationCredentials[i].Name, envMap, getenv, fmt.Sprintf("application_credentials[%d].name", i))
+		if err != nil {
+			return err
+		}
+		cfg.ApplicationCredentials[i].Name = name
+		clientID, err := expandString(cfg.ApplicationCredentials[i].ClientID, envMap, getenv, fmt.Sprintf("application_credentials[%d].client_id", i))
+		if err != nil {
+			return err
+		}
+		cfg.ApplicationCredentials[i].ClientID = clientID
+		clientSecret, err := expandString(cfg.ApplicationCredentials[i].ClientSecret, envMap, getenv, fmt.Sprintf("application_credentials[%d].client_secret", i))
+		if err != nil {
+			return err
+		}
+		cfg.ApplicationCredentials[i].ClientSecret = clientSecret
+		authDomain, err := expandString(cfg.ApplicationCredentials[i].AuthDomain, envMap, getenv, fmt.Sprintf("application_credentials[%d].auth_domain", i))
+		if err != nil {
+			return err
+		}
+		cfg.ApplicationCredentials[i].AuthDomain = authDomain
 	}
 	for i := range cfg.Integrations {
 		title, err := expandString(cfg.Integrations[i].Title, envMap, getenv, fmt.Sprintf("integrations[%d].title", i))
