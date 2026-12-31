@@ -254,6 +254,9 @@ func TestIntegrationsAndSubentriesConfigValidation(t *testing.T) {
 	t.Parallel()
 
 	appCfg := appconf.New()
+	appCfg.Set("application_credentials", []map[string]any{
+		{"domain": "home_connect", "name": "Home Assistant", "client_id": "cid", "client_secret": "sec", "auth_domain": "home_connect"},
+	}, appconf.SourceFile)
 	appCfg.Set("integrations", []map[string]any{
 		{"domain": "wyoming", "title": "192.168.70.4:10300", "data": map[string]any{"host": "192.168.70.4", "port": 10300}},
 	}, appconf.SourceFile)
@@ -264,14 +267,36 @@ func TestIntegrationsAndSubentriesConfigValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(cfg.Integrations) != 1 || len(cfg.Subentries) != 1 {
-		t.Fatalf("unexpected integrations/subentries: %+v", cfg)
+	if len(cfg.ApplicationCredentials) != 1 || len(cfg.Integrations) != 1 || len(cfg.Subentries) != 1 {
+		t.Fatalf("unexpected application_credentials/integrations/subentries: %+v", cfg)
 	}
 
 	errCases := []struct {
 		name  string
 		setup func(*appconf.Config)
 	}{
+		{
+			name:  "bad application_credentials type",
+			setup: func(c *appconf.Config) { c.Set("application_credentials", "bad", appconf.SourceFile) },
+		},
+		{
+			name: "application_credential missing domain",
+			setup: func(c *appconf.Config) {
+				c.Set("application_credentials", []map[string]any{{"client_id": "c", "client_secret": "s"}}, appconf.SourceFile)
+			},
+		},
+		{
+			name: "application_credential missing client_id",
+			setup: func(c *appconf.Config) {
+				c.Set("application_credentials", []map[string]any{{"domain": "home_connect", "client_secret": "s"}}, appconf.SourceFile)
+			},
+		},
+		{
+			name: "application_credential missing client_secret",
+			setup: func(c *appconf.Config) {
+				c.Set("application_credentials", []map[string]any{{"domain": "home_connect", "client_id": "c"}}, appconf.SourceFile)
+			},
+		},
 		{
 			name:  "bad integrations type",
 			setup: func(c *appconf.Config) { c.Set("integrations", "bad", appconf.SourceFile) },
@@ -345,6 +370,13 @@ func TestExpandConfigEnv(t *testing.T) {
 		return ""
 	}
 	cfg := &config.Config{
+		ApplicationCredentials: []config.ApplicationCredentialConfig{{
+			Domain:       "home_connect",
+			Name:         "${OVERRIDE}",
+			ClientID:     "${MEALIE_URL}",
+			ClientSecret: "${MEALIE_TOKEN}",
+			AuthDomain:   "${OVERRIDE}",
+		}},
 		Integrations: []config.IntegrationConfig{{
 			Domain:      "mealie",
 			Title:       "${MEALIE_URL}",
@@ -375,7 +407,11 @@ func TestExpandConfigEnv(t *testing.T) {
 	if err := config.ExpandConfigEnv(cfg, env, getenv); err != nil {
 		t.Fatalf("ExpandConfigEnv failed: %v", err)
 	}
-	if cfg.Integrations[0].Title != "https://mealie.dowhaus.com" ||
+	if cfg.ApplicationCredentials[0].Name != "from-proc" ||
+		cfg.ApplicationCredentials[0].ClientID != "https://mealie.dowhaus.com" ||
+		cfg.ApplicationCredentials[0].ClientSecret != "tok-123" ||
+		cfg.ApplicationCredentials[0].AuthDomain != "from-proc" ||
+		cfg.Integrations[0].Title != "https://mealie.dowhaus.com" ||
 		cfg.Integrations[0].Data["url"] != "https://mealie.dowhaus.com" ||
 		cfg.Integrations[0].Data["api_token"] != "tok-123" ||
 		cfg.Integrations[0].Data["nested"].(map[string]any)["k"] != "from-proc" ||
@@ -394,6 +430,22 @@ func TestExpandConfigEnv(t *testing.T) {
 		name string
 		cfg  *config.Config
 	}{
+		{
+			name: "missing app cred name var",
+			cfg:  &config.Config{ApplicationCredentials: []config.ApplicationCredentialConfig{{Domain: "home_connect", Name: "${MISSING}", ClientID: "c", ClientSecret: "s"}}},
+		},
+		{
+			name: "missing app cred client_id var",
+			cfg:  &config.Config{ApplicationCredentials: []config.ApplicationCredentialConfig{{Domain: "home_connect", ClientID: "${MISSING}", ClientSecret: "s"}}},
+		},
+		{
+			name: "missing app cred client_secret var",
+			cfg:  &config.Config{ApplicationCredentials: []config.ApplicationCredentialConfig{{Domain: "home_connect", ClientID: "c", ClientSecret: "${MISSING}"}}},
+		},
+		{
+			name: "missing app cred auth_domain var",
+			cfg:  &config.Config{ApplicationCredentials: []config.ApplicationCredentialConfig{{Domain: "home_connect", ClientID: "c", ClientSecret: "s", AuthDomain: "${MISSING}"}}},
+		},
 		{
 			name: "missing integration title var",
 			cfg:  &config.Config{Integrations: []config.IntegrationConfig{{Domain: "d", Title: "${MISSING}"}}},

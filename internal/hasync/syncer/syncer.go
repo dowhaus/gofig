@@ -85,10 +85,15 @@ func New(client ha.Client, cfg *config.Config, opts ...Option) (*Syncer, error) 
 	return s, nil
 }
 
-// Run reconciles integrations, discovered flow ignores, subentries, Assist
-// pipelines, conversation exposures, entity aliases, areas, and (when prune is
-// enabled) dead restored entities.
+// Run reconciles application credentials, integrations, discovered flow ignores,
+// subentries, Assist pipelines, conversation exposures, entity aliases, areas,
+// and (when prune is enabled) dead restored entities.
 func (s *Syncer) Run(ctx context.Context) error {
+	if len(s.cfg.ApplicationCredentials) > 0 {
+		if err := s.reconcileApplicationCredentials(ctx); err != nil {
+			return err
+		}
+	}
 	if len(s.cfg.Integrations) > 0 {
 		if err := s.reconcileIntegrations(ctx); err != nil {
 			return err
@@ -634,6 +639,108 @@ func normalizeAliases(in []string) []string {
 }
 
 const maxConfigFlowSteps = 10
+
+func (s *Syncer) reconcileApplicationCredentials(ctx context.Context) error {
+	liveCreds, err := s.client.ListApplicationCredentials(ctx)
+	if err != nil {
+		return fmt.Errorf("listing application credentials: %w", err)
+	}
+	for _, want := range s.cfg.ApplicationCredentials {
+		input := ha.ApplicationCredentialInput{
+			Domain:       strings.TrimSpace(want.Domain),
+			Name:         strings.TrimSpace(want.Name),
+			ClientID:     strings.TrimSpace(want.ClientID),
+			ClientSecret: strings.TrimSpace(want.ClientSecret),
+			AuthDomain:   strings.TrimSpace(want.AuthDomain),
+		}
+		label := formatEntryLabel(input.Domain, input.Name)
+		idx := findApplicationCredential(liveCreds, input)
+		if idx < 0 {
+			s.incCounter("drift", 1)
+			s.printf("+ application_credential %s\n", label)
+			if s.update {
+				created, err := s.client.CreateApplicationCredential(ctx, input)
+				if err != nil {
+					return fmt.Errorf("creating application credential %s: %w", label, err)
+				}
+				liveCreds = append(liveCreds, *created)
+				s.incCounter("created", 1)
+				s.addSummaryLine("created application_credential %s", label)
+				slog.Info("created application credential", "domain", input.Domain, "name", input.Name, "id", created.ID)
+			} else {
+				s.addSummaryLine("drift application_credential %s (missing)", label)
+				slog.Info("would create application credential", "domain", input.Domain, "name", input.Name)
+			}
+			continue
+		}
+
+		live := liveCreds[idx]
+		diffs := diffApplicationCredential(live, input)
+		if len(diffs) == 0 {
+			slog.Debug("application credential in sync", "domain", input.Domain, "name", input.Name, "id", live.ID)
+			continue
+		}
+		s.incCounter("drift", 1)
+		s.printf("~ application_credential %s: %s\n", label, strings.Join(diffs, ", "))
+		if s.update {
+			if err := s.client.DeleteApplicationCredential(ctx, live.ID); err != nil {
+				return fmt.Errorf("deleting application credential %s (%s): %w", label, live.ID, err)
+			}
+			created, err := s.client.CreateApplicationCredential(ctx, input)
+			if err != nil {
+				return fmt.Errorf("recreating application credential %s: %w", label, err)
+			}
+			liveCreds[idx] = *created
+			s.incCounter("updated", 1)
+			s.addSummaryLine("updated application_credential %s (%s)", label, strings.Join(diffs, ", "))
+			slog.Info("replaced application credential", "domain", input.Domain, "name", input.Name, "old_id", live.ID, "new_id", created.ID)
+		} else {
+			s.addSummaryLine("drift application_credential %s (%s)", label, strings.Join(diffs, ", "))
+			slog.Info("would replace application credential", "domain", input.Domain, "name", input.Name, "id", live.ID)
+		}
+	}
+	return nil
+}
+
+func findApplicationCredential(live []ha.ApplicationCredential, want ha.ApplicationCredentialInput) int {
+	for i, c := range live {
+		if c.Domain == want.Domain && c.ClientID == want.ClientID && (want.AuthDomain == "" || c.AuthDomain == want.AuthDomain) {
+			return i
+		}
+	}
+	if want.AuthDomain != "" {
+		for i, c := range live {
+			if c.Domain == want.Domain && c.AuthDomain == want.AuthDomain {
+				return i
+			}
+		}
+	}
+	if want.Name != "" {
+		for i, c := range live {
+			if c.Domain == want.Domain && c.Name == want.Name {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func diffApplicationCredential(live ha.ApplicationCredential, want ha.ApplicationCredentialInput) []string {
+	var diffs []string
+	if live.ClientID != want.ClientID {
+		diffs = append(diffs, "client_id")
+	}
+	if live.ClientSecret != want.ClientSecret {
+		diffs = append(diffs, "client_secret")
+	}
+	if want.Name != "" && live.Name != want.Name {
+		diffs = append(diffs, fmt.Sprintf("name: %q -> %q", live.Name, want.Name))
+	}
+	if want.AuthDomain != "" && live.AuthDomain != want.AuthDomain {
+		diffs = append(diffs, fmt.Sprintf("auth_domain: %q -> %q", live.AuthDomain, want.AuthDomain))
+	}
+	return diffs
+}
 
 func (s *Syncer) reconcileIntegrations(ctx context.Context) error {
 	for _, ic := range s.cfg.Integrations {
