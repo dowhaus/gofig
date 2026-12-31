@@ -327,6 +327,8 @@ func (f *fakeClient) AbortSubentryFlow(_ context.Context, flowID string) error {
 
 func (f *fakeClient) Close() error { return nil }
 
+func (f *fakeClient) CallService(context.Context, string, string, map[string]any) error { return nil }
+
 func runSummary(t *testing.T) *apprun.Summary {
 	t.Helper()
 	var sum *apprun.Summary

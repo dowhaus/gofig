@@ -54,6 +54,7 @@ type Client interface {
 	StartSubentryFlow(ctx context.Context, entryID, subentryType, subentryID string) (*FlowResponse, error)
 	SubmitSubentryFlow(ctx context.Context, flowID string, data map[string]any) (*FlowResponse, error)
 	AbortSubentryFlow(ctx context.Context, flowID string) error
+	CallService(ctx context.Context, domain, service string, data map[string]any) error
 	Close() error
 }
 
@@ -546,6 +547,14 @@ func (c *client) SubmitSubentryFlow(ctx context.Context, flowID string, data map
 
 func (c *client) AbortSubentryFlow(ctx context.Context, flowID string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/config/config_entries/subentries/flow/"+url.PathEscape(flowID), nil, nil)
+}
+
+// CallService invokes a Home Assistant service via POST /api/services/<domain>/<service>.
+func (c *client) CallService(ctx context.Context, domain, service string, data map[string]any) error {
+	if data == nil {
+		data = map[string]any{}
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/services/"+url.PathEscape(domain)+"/"+url.PathEscape(service), data, nil)
 }
 
 func (c *client) doJSON(ctx context.Context, method, path string, reqBody any, out any) error {
