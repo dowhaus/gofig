@@ -48,10 +48,12 @@ type IgnoreFlowConfig struct {
 	Title  string `json:"title,omitempty" yaml:"title,omitempty"`
 }
 
-// IntegrationConfig ensures a Home Assistant config entry exists via Config Flow.
+// IntegrationConfig ensures a Home Assistant config entry exists via Config Flow
+// or is removed when State is "absent".
 type IntegrationConfig struct {
 	Domain      string                    `json:"domain" yaml:"domain"`
 	Title       string                    `json:"title,omitempty" yaml:"title,omitempty"`
+	State       string                    `json:"state,omitempty" yaml:"state,omitempty"`
 	Reconfigure bool                      `json:"reconfigure,omitempty" yaml:"reconfigure,omitempty"`
 	Data        map[string]any            `json:"data,omitempty" yaml:"data,omitempty"`
 	Steps       map[string]map[string]any `json:"steps,omitempty" yaml:"steps,omitempty"`
@@ -228,6 +230,15 @@ func (c *Config) validate() error {
 	for i, ic := range c.Integrations {
 		if strings.TrimSpace(ic.Domain) == "" {
 			return fmt.Errorf("integrations[%d]: domain is required", i)
+		}
+		switch ic.State {
+		case "", "present":
+		case "absent":
+			if ic.Reconfigure || len(ic.Data) > 0 || len(ic.Steps) > 0 {
+				return fmt.Errorf("integrations[%d]: state \"absent\" cannot be combined with reconfigure, data, or steps", i)
+			}
+		default:
+			return fmt.Errorf("integrations[%d]: invalid state %q (must be \"present\" or \"absent\")", i, ic.State)
 		}
 		for stepID := range ic.Steps {
 			if strings.TrimSpace(stepID) == "" {

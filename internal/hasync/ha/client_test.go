@@ -51,6 +51,11 @@ func TestClientWebSocketAndREST(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"entity_id":"sensor.dead","attributes":{"restored":true}}]`))
 			return
 		}
+		if r.URL.Path == "/api/config/config_entries/entry/e1" && r.Method == http.MethodDelete {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"require_restart":false}`))
+			return
+		}
 		if r.URL.Path == "/api/config/config_entries/flow" && r.Method == http.MethodPost {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"flow_id":"f1","type":"form","step_id":"user","data_schema":[{"name":"host"}]}`))
@@ -306,6 +311,9 @@ func TestClientWebSocketAndREST(t *testing.T) {
 	entries, err := c.ListConfigEntries(ctx, "litellm")
 	if err != nil || len(entries) != 1 || entries[0].EntryID != "e1" {
 		t.Fatalf("ListConfigEntries failed: %+v err=%v", entries, err)
+	}
+	if err := c.DeleteConfigEntry(ctx, "e1"); err != nil {
+		t.Fatalf("DeleteConfigEntry failed: %v", err)
 	}
 	cf, err := c.StartConfigFlow(ctx, "wyoming")
 	if err != nil || cf.FlowID != "f1" {

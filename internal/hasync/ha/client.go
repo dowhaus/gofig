@@ -43,6 +43,7 @@ type Client interface {
 	CreateApplicationCredential(ctx context.Context, cred ApplicationCredentialInput) (*ApplicationCredential, error)
 	DeleteApplicationCredential(ctx context.Context, id string) error
 	ListConfigEntries(ctx context.Context, domain string) ([]ConfigEntry, error)
+	DeleteConfigEntry(ctx context.Context, entryID string) error
 	ListConfigFlowProgress(ctx context.Context) ([]FlowProgress, error)
 	IgnoreConfigFlow(ctx context.Context, flowID, title string) error
 	StartConfigFlow(ctx context.Context, handler string) (*FlowResponse, error)
@@ -457,6 +458,10 @@ func (c *client) ListConfigEntries(ctx context.Context, domain string) ([]Config
 		return nil, err
 	}
 	return out, nil
+}
+
+func (c *client) DeleteConfigEntry(ctx context.Context, entryID string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/config/config_entries/entry/"+url.PathEscape(entryID), nil, nil)
 }
 
 func (c *client) ListConfigFlowProgress(ctx context.Context) ([]FlowProgress, error) {

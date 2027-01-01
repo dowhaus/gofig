@@ -520,3 +520,40 @@ func TestIgnoreAndReportUnmanaged(t *testing.T) {
 		t.Fatal("expected error for empty ignore domain")
 	}
 }
+
+func TestIntegrationStateValidation(t *testing.T) {
+	t.Parallel()
+
+	okCfg := appconf.New()
+	okCfg.Set("integrations", []map[string]any{
+		{"domain": "localthings", "state": "present", "data": map[string]any{"host": "192.168.80.66"}},
+		{"domain": "smartthings", "state": "absent"},
+	}, appconf.SourceFile)
+	cfg, err := config.FromAppConf(okCfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(cfg.Integrations) != 2 || cfg.Integrations[1].State != "absent" {
+		t.Fatalf("unexpected integrations: %+v", cfg.Integrations)
+	}
+
+	errCases := []struct {
+		name string
+		item map[string]any
+	}{
+		{name: "invalid state", item: map[string]any{"domain": "smartthings", "state": "deleted"}},
+		{name: "absent with reconfigure", item: map[string]any{"domain": "smartthings", "state": "absent", "reconfigure": true}},
+		{name: "absent with data", item: map[string]any{"domain": "smartthings", "state": "absent", "data": map[string]any{"host": "x"}}},
+		{name: "absent with steps", item: map[string]any{"domain": "smartthings", "state": "absent", "steps": map[string]any{"user": map[string]any{}}}},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := appconf.New()
+			c.Set("integrations", []map[string]any{tc.item}, appconf.SourceFile)
+			if _, err := config.FromAppConf(c); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}

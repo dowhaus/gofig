@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dowhaus/apprun"
 	"github.com/dowhaus/gofig/internal/hasync/config"
@@ -44,11 +45,13 @@ type fakeClient struct {
 	subentries          []ha.Subentry
 	configFlow          *ha.FlowResponse
 	configGetResp       *ha.FlowResponse
+	configGetQueue      []*ha.FlowResponse
 	configSubmitResp    *ha.FlowResponse
 	configSubmitQueue   []*ha.FlowResponse
 	subentryFlow        *ha.FlowResponse
 	subentrySubmitResp  *ha.FlowResponse
 	listEntriesErr      error
+	deleteEntryErr      error
 	listFlowProgressErr error
 	ignoreFlowErr       error
 	startConfigFlowErr  error
@@ -70,6 +73,7 @@ type fakeClient struct {
 	deviceAreas     map[string]*string
 	removed         []string
 	ignoredFlows    []string
+	deletedEntries  []string
 	submittedConfig []map[string]any
 	submittedSub    []map[string]any
 	abortedFlows    []string
@@ -244,6 +248,14 @@ func (f *fakeClient) ListConfigEntries(context.Context, string) ([]ha.ConfigEntr
 	return f.configEntries, nil
 }
 
+func (f *fakeClient) DeleteConfigEntry(_ context.Context, entryID string) error {
+	if f.deleteEntryErr != nil {
+		return f.deleteEntryErr
+	}
+	f.deletedEntries = append(f.deletedEntries, entryID)
+	return nil
+}
+
 func (f *fakeClient) ListConfigFlowProgress(context.Context) ([]ha.FlowProgress, error) {
 	if f.listFlowProgressErr != nil {
 		return nil, f.listFlowProgressErr
@@ -276,6 +288,11 @@ func (f *fakeClient) StartReconfigureFlow(context.Context, string, string) (*ha.
 func (f *fakeClient) GetConfigFlow(context.Context, string) (*ha.FlowResponse, error) {
 	if f.getConfigFlowErr != nil {
 		return nil, f.getConfigFlowErr
+	}
+	if len(f.configGetQueue) > 0 {
+		next := f.configGetQueue[0]
+		f.configGetQueue = f.configGetQueue[1:]
+		return next, nil
 	}
 	return f.configGetResp, nil
 }
@@ -780,7 +797,7 @@ func TestIntegrationsAndSubentries(t *testing.T) {
 		{
 			name: "unexpected step type",
 			fc: &fakeClient{
-				configFlow: &ha.FlowResponse{FlowID: "m6", Type: "progress", StepID: "install_app"},
+				configFlow: &ha.FlowResponse{FlowID: "m6", Type: "unknown", StepID: "install_app"},
 			},
 		},
 		{
@@ -1358,5 +1375,214 @@ func TestApplicationCredentialsReconcile(t *testing.T) {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestIntegrationRemoval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Already absent -> no-op
+	cfgAll := &config.Config{
+		Integrations: []config.IntegrationConfig{{Domain: "smartthings", State: "absent"}},
+	}
+	fcEmpty := &fakeClient{}
+	sEmpty, _ := syncer.New(fcEmpty, cfgAll, syncer.WithUpdate(true))
+	if err := sEmpty.Run(ctx); err != nil || sEmpty.Counter("drift") != 0 || len(fcEmpty.deletedEntries) != 0 {
+		t.Fatalf("already absent failed: drift=%d deleted=%v err=%v", sEmpty.Counter("drift"), fcEmpty.deletedEntries, err)
+	}
+
+	// Present, empty title removes all matching entries (dry-run then update)
+	entries := []ha.ConfigEntry{
+		{EntryID: "e1", Domain: "smartthings", Title: "My home", State: "setup_retry"},
+		{EntryID: "e2", Domain: "smartthings", Title: "Cabin", State: "loaded"},
+	}
+	var out bytes.Buffer
+	fcDry := &fakeClient{configEntries: entries}
+	sDry, _ := syncer.New(fcDry, cfgAll, syncer.WithOutput(&out))
+	if err := sDry.Run(ctx); err != nil || sDry.Counter("drift") != 2 || len(fcDry.deletedEntries) != 0 || !strings.Contains(out.String(), "- integration smartthings (My home) (e1)") {
+		t.Fatalf("absent dry-run failed: drift=%d deleted=%v out=%q err=%v", sDry.Counter("drift"), fcDry.deletedEntries, out.String(), err)
+	}
+
+	fcUpd := &fakeClient{configEntries: entries}
+	sUpd, _ := syncer.New(fcUpd, cfgAll, syncer.WithUpdate(true))
+	if err := sUpd.Run(ctx); err != nil || sUpd.Counter("deleted") != 2 || len(fcUpd.deletedEntries) != 2 {
+		t.Fatalf("absent update failed: deleted=%d ids=%v err=%v", sUpd.Counter("deleted"), fcUpd.deletedEntries, err)
+	}
+
+	// Specific title removes only matching title
+	cfgByTitle := &config.Config{
+		Integrations: []config.IntegrationConfig{{Domain: "smartthings", Title: "My home", State: "absent"}},
+	}
+	fcTitle := &fakeClient{configEntries: entries}
+	sTitle, _ := syncer.New(fcTitle, cfgByTitle, syncer.WithUpdate(true))
+	if err := sTitle.Run(ctx); err != nil || len(fcTitle.deletedEntries) != 1 || fcTitle.deletedEntries[0] != "e1" {
+		t.Fatalf("absent by title failed: ids=%v err=%v", fcTitle.deletedEntries, err)
+	}
+
+	// Delete error propagates
+	fcErr := &fakeClient{configEntries: entries[:1], deleteEntryErr: errors.New("delete boom")}
+	sErr, _ := syncer.New(fcErr, cfgAll, syncer.WithUpdate(true))
+	if err := sErr.Run(ctx); err == nil {
+		t.Fatal("expected error from DeleteConfigEntry")
+	}
+}
+
+func TestConfigFlowProgress(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Single-step flow returning progress -> progress_done -> create_entry
+	cfgSingle := &config.Config{
+		Integrations: []config.IntegrationConfig{{
+			Domain: "localthings",
+			Data:   map[string]any{"host": "192.168.80.66"},
+		}},
+	}
+	fcSingle := &fakeClient{
+		configFlow:       &ha.FlowResponse{FlowID: "f-lt", Type: "form", StepID: "user"},
+		configSubmitResp: &ha.FlowResponse{FlowID: "f-lt", Type: "progress", StepID: "probing"},
+		configGetQueue: []*ha.FlowResponse{
+			{FlowID: "f-lt", Type: "progress", StepID: "probing"},
+			{FlowID: "f-lt", Type: "progress_done", StepID: "probing"},
+			{FlowID: "f-lt", Type: "create_entry"},
+		},
+	}
+	sSingle, _ := syncer.New(
+		fcSingle,
+		cfgSingle,
+		syncer.WithUpdate(true),
+		syncer.WithFlowPollInterval(time.Millisecond),
+		syncer.WithFlowPollTimeout(time.Second),
+	)
+	if err := sSingle.Run(ctx); err != nil || sSingle.Counter("created") != 1 {
+		t.Fatalf("single-step progress flow failed: created=%d err=%v", sSingle.Counter("created"), err)
+	}
+
+	// Multi-step flow with progress step before final form
+	cfgMulti := &config.Config{
+		Integrations: []config.IntegrationConfig{{
+			Domain: "localthings",
+			Steps: map[string]map[string]any{
+				"user":    {"host": "192.168.80.66"},
+				"confirm": {},
+			},
+		}},
+	}
+	fcMulti := &fakeClient{
+		configFlow: &ha.FlowResponse{FlowID: "f-multi", Type: "form", StepID: "user"},
+		configSubmitQueue: []*ha.FlowResponse{
+			{FlowID: "f-multi", Type: "progress", StepID: "probing"},
+			{FlowID: "f-multi", Type: "create_entry"},
+		},
+		configGetQueue: []*ha.FlowResponse{
+			{FlowID: "f-multi", Type: "form", StepID: "confirm"},
+		},
+	}
+	sMulti, _ := syncer.New(fcMulti, cfgMulti, syncer.WithUpdate(true), syncer.WithFlowPollInterval(time.Millisecond))
+	if err := sMulti.Run(ctx); err != nil || sMulti.Counter("created") != 1 {
+		t.Fatalf("multi-step progress flow failed: created=%d err=%v", sMulti.Counter("created"), err)
+	}
+
+	// Reconfigure flow with progress step -> reconfigure_successful
+	cfgRec := &config.Config{
+		Integrations: []config.IntegrationConfig{{
+			Domain:      "localthings",
+			Title:       "Refrigerator",
+			Reconfigure: true,
+			Data:        map[string]any{"host": "192.168.80.66"},
+		}},
+	}
+	fcRec := &fakeClient{
+		configEntries:    []ha.ConfigEntry{{EntryID: "lt1", Domain: "localthings", Title: "Refrigerator", State: "setup_error"}},
+		configFlow:       &ha.FlowResponse{FlowID: "f-rec", DataSchema: []ha.FlowField{{Name: "host", Default: "192.168.80.10"}}},
+		configSubmitResp: &ha.FlowResponse{FlowID: "f-rec", Type: "progress", StepID: "probing"},
+		configGetQueue: []*ha.FlowResponse{
+			{FlowID: "f-rec", Type: "abort", Reason: "reconfigure_successful"},
+		},
+	}
+	sRec, _ := syncer.New(fcRec, cfgRec, syncer.WithUpdate(true), syncer.WithFlowPollInterval(time.Millisecond))
+	if err := sRec.Run(ctx); err != nil || sRec.Counter("updated") != 1 {
+		t.Fatalf("reconfigure progress flow failed: updated=%d err=%v", sRec.Counter("updated"), err)
+	}
+
+	// Poll errors in single-step, multi-step, and reconfigure flows
+	pollErr := errors.New("poll boom")
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		fc   *fakeClient
+	}{
+		{
+			name: "single-step poll error",
+			cfg:  cfgSingle,
+			fc: &fakeClient{
+				configFlow:       &ha.FlowResponse{FlowID: "f-e1", Type: "form", StepID: "user"},
+				configSubmitResp: &ha.FlowResponse{FlowID: "f-e1", Type: "progress", StepID: "probing"},
+				getConfigFlowErr: pollErr,
+			},
+		},
+		{
+			name: "multi-step poll error",
+			cfg:  cfgMulti,
+			fc: &fakeClient{
+				configFlow:       &ha.FlowResponse{FlowID: "f-e2", Type: "form", StepID: "user"},
+				configSubmitResp: &ha.FlowResponse{FlowID: "f-e2", Type: "progress", StepID: "probing"},
+				getConfigFlowErr: pollErr,
+			},
+		},
+		{
+			name: "reconfigure poll error",
+			cfg:  cfgRec,
+			fc: &fakeClient{
+				configEntries:    []ha.ConfigEntry{{EntryID: "lt1", Domain: "localthings", Title: "Refrigerator", State: "setup_error"}},
+				configFlow:       &ha.FlowResponse{FlowID: "f-e3", DataSchema: []ha.FlowField{{Name: "host", Default: "192.168.80.10"}}},
+				configSubmitResp: &ha.FlowResponse{FlowID: "f-e3", Type: "progress", StepID: "probing"},
+				getConfigFlowErr: pollErr,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := syncer.New(tc.fc, tc.cfg, syncer.WithUpdate(true), syncer.WithFlowPollInterval(time.Millisecond))
+			if err := s.Run(ctx); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+
+	// Progress timeout aborts flow
+	fcTimeout := &fakeClient{
+		configFlow:       &ha.FlowResponse{FlowID: "f-to", Type: "form", StepID: "user"},
+		configSubmitResp: &ha.FlowResponse{FlowID: "f-to", Type: "progress", StepID: "probing"},
+		configGetResp:    &ha.FlowResponse{FlowID: "f-to", Type: "progress", StepID: "probing"},
+	}
+	sTimeout, _ := syncer.New(
+		fcTimeout,
+		cfgSingle,
+		syncer.WithUpdate(true),
+		syncer.WithFlowPollInterval(2*time.Millisecond),
+		syncer.WithFlowPollTimeout(time.Millisecond),
+	)
+	if err := sTimeout.Run(ctx); err == nil || !strings.Contains(err.Error(), "timed out") || len(fcTimeout.abortedFlows) != 1 {
+		t.Fatalf("expected progress timeout with abort: aborted=%v err=%v", fcTimeout.abortedFlows, err)
+	}
+
+	// Context cancelled while polling progress aborts flow
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	fcCancel := &fakeClient{
+		configFlow:       &ha.FlowResponse{FlowID: "f-cc", Type: "form", StepID: "user"},
+		configSubmitResp: &ha.FlowResponse{FlowID: "f-cc", Type: "progress", StepID: "probing"},
+	}
+	sCancel, _ := syncer.New(
+		fcCancel,
+		cfgSingle,
+		syncer.WithUpdate(true),
+		syncer.WithFlowPollInterval(time.Hour),
+		syncer.WithFlowPollTimeout(time.Hour),
+	)
+	if err := sCancel.Run(cancelCtx); !errors.Is(err, context.Canceled) || len(fcCancel.abortedFlows) != 1 {
+		t.Fatalf("expected context canceled with abort: aborted=%v err=%v", fcCancel.abortedFlows, err)
 	}
 }
