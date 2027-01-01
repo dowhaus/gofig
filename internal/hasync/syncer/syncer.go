@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dowhaus/apprun"
 	"github.com/dowhaus/gofig/internal/hasync/config"
@@ -21,17 +22,24 @@ import (
 	"github.com/dowhaus/sets"
 )
 
+const (
+	defaultFlowPollInterval = 500 * time.Millisecond
+	defaultFlowPollTimeout  = 60 * time.Second
+)
+
 // Syncer plans and applies Home Assistant configuration changes.
 type Syncer struct {
-	client  ha.Client
-	cfg     *config.Config
-	update  bool
-	diff    bool
-	prune   bool
-	strict  bool
-	out     io.Writer
-	summary *apprun.Summary
-	counts  map[string]int
+	client           ha.Client
+	cfg              *config.Config
+	update           bool
+	diff             bool
+	prune            bool
+	strict           bool
+	out              io.Writer
+	summary          *apprun.Summary
+	counts           map[string]int
+	flowPollInterval time.Duration
+	flowPollTimeout  time.Duration
 }
 
 // Option configures New.
@@ -63,6 +71,24 @@ func WithSummary(sum *apprun.Summary) Option {
 	return func(s *Syncer) { s.summary = sum }
 }
 
+// WithFlowPollInterval overrides the polling interval for async progress config flows.
+func WithFlowPollInterval(d time.Duration) Option {
+	return func(s *Syncer) {
+		if d > 0 {
+			s.flowPollInterval = d
+		}
+	}
+}
+
+// WithFlowPollTimeout overrides the maximum wait for async progress config flows.
+func WithFlowPollTimeout(d time.Duration) Option {
+	return func(s *Syncer) {
+		if d > 0 {
+			s.flowPollTimeout = d
+		}
+	}
+}
+
 // New constructs a Syncer for client and cfg.
 func New(client ha.Client, cfg *config.Config, opts ...Option) (*Syncer, error) {
 	if client == nil {
@@ -72,10 +98,12 @@ func New(client ha.Client, cfg *config.Config, opts ...Option) (*Syncer, error) 
 		return nil, errors.New("config is required")
 	}
 	s := &Syncer{
-		client: client,
-		cfg:    cfg,
-		out:    io.Discard,
-		counts: make(map[string]int),
+		client:           client,
+		cfg:              cfg,
+		out:              io.Discard,
+		counts:           make(map[string]int),
+		flowPollInterval: defaultFlowPollInterval,
+		flowPollTimeout:  defaultFlowPollTimeout,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -748,6 +776,12 @@ func (s *Syncer) reconcileIntegrations(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("listing config entries for %s: %w", ic.Domain, err)
 		}
+		if ic.State == "absent" {
+			if err := s.removeIntegration(ctx, ic, entries); err != nil {
+				return err
+			}
+			continue
+		}
 		label := ic.Domain
 		if ic.Title != "" {
 			label = fmt.Sprintf("%s (%s)", ic.Domain, ic.Title)
@@ -781,6 +815,44 @@ func (s *Syncer) reconcileIntegrations(ctx context.Context) error {
 	return nil
 }
 
+func (s *Syncer) removeIntegration(ctx context.Context, ic config.IntegrationConfig, entries []ha.ConfigEntry) error {
+	matches := matchingConfigEntries(entries, ic.Title)
+	if len(matches) == 0 {
+		slog.Debug("integration already absent", "domain", ic.Domain, "title", ic.Title)
+		return nil
+	}
+	for _, entry := range matches {
+		entryLabel := formatEntryLabel(entry.Domain, entry.Title)
+		s.incCounter("drift", 1)
+		s.printf("- integration %s (%s)\n", entryLabel, entry.EntryID)
+		if !s.update {
+			s.addSummaryLine("drift integration %s (present, want absent)", entryLabel)
+			slog.Info("would remove integration", "domain", entry.Domain, "title", entry.Title, "entry_id", entry.EntryID)
+			continue
+		}
+		if err := s.client.DeleteConfigEntry(ctx, entry.EntryID); err != nil {
+			return fmt.Errorf("deleting config entry %s (%s): %w", entryLabel, entry.EntryID, err)
+		}
+		s.incCounter("deleted", 1)
+		s.addSummaryLine("deleted integration %s", entryLabel)
+		slog.Info("removed integration", "domain", entry.Domain, "title", entry.Title, "entry_id", entry.EntryID)
+	}
+	return nil
+}
+
+func matchingConfigEntries(entries []ha.ConfigEntry, title string) []ha.ConfigEntry {
+	if title == "" {
+		return entries
+	}
+	var out []ha.ConfigEntry
+	for _, e := range entries {
+		if e.Title == title {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (s *Syncer) runCreateFlow(ctx context.Context, ic config.IntegrationConfig) error {
 	flow, err := s.client.StartConfigFlow(ctx, ic.Domain)
 	if err != nil {
@@ -798,6 +870,10 @@ func (s *Syncer) submitSingleConfigFlow(ctx context.Context, domain, flowID stri
 		s.abortConfigFlowBestEffort(ctx, flowID)
 		return fmt.Errorf("submitting config flow for %s: %w", domain, err)
 	}
+	res, err = s.waitForFlowProgress(ctx, domain, res)
+	if err != nil {
+		return err
+	}
 	if len(res.Errors) > 0 || res.Type != "create_entry" {
 		if res.FlowID != "" && res.Type != "create_entry" {
 			s.abortConfigFlowBestEffort(ctx, res.FlowID)
@@ -805,6 +881,36 @@ func (s *Syncer) submitSingleConfigFlow(ctx context.Context, domain, flowID stri
 		return fmt.Errorf("config flow for %s did not create entry (type=%q, reason=%q, errors=%v)", domain, res.Type, res.Reason, res.Errors)
 	}
 	return nil
+}
+
+func (s *Syncer) waitForFlowProgress(ctx context.Context, domain string, res *ha.FlowResponse) (*ha.FlowResponse, error) {
+	if res.Type != "progress" && res.Type != "progress_done" {
+		return res, nil
+	}
+	deadline := time.Now().Add(s.flowPollTimeout)
+	for res.Type == "progress" || res.Type == "progress_done" {
+		if res.Type == "progress" {
+			if time.Now().After(deadline) {
+				s.abortConfigFlowBestEffort(ctx, res.FlowID)
+				return nil, fmt.Errorf("config flow for %s timed out waiting for progress step %q", domain, res.StepID)
+			}
+			timer := time.NewTimer(s.flowPollInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				s.abortConfigFlowBestEffort(ctx, res.FlowID)
+				return nil, fmt.Errorf("waiting for progress step %q of %s: %w", res.StepID, domain, ctx.Err())
+			case <-timer.C:
+			}
+		}
+		next, err := s.client.GetConfigFlow(ctx, res.FlowID)
+		if err != nil {
+			s.abortConfigFlowBestEffort(ctx, res.FlowID)
+			return nil, fmt.Errorf("polling progress step %q of %s: %w", res.StepID, domain, err)
+		}
+		res = next
+	}
+	return res, nil
 }
 
 func (s *Syncer) runMultiStepConfigFlow(ctx context.Context, ic config.IntegrationConfig, res *ha.FlowResponse) error {
@@ -817,6 +923,12 @@ func (s *Syncer) runMultiStepConfigFlow(ctx context.Context, ic config.Integrati
 		switch res.Type {
 		case "create_entry":
 			return nil
+		case "progress", "progress_done":
+			next, err := s.waitForFlowProgress(ctx, ic.Domain, res)
+			if err != nil {
+				return err
+			}
+			res = next
 		case "external_done":
 			next, err := s.client.GetConfigFlow(ctx, flowID)
 			if err != nil {
@@ -885,6 +997,10 @@ func (s *Syncer) reconfigureIntegration(ctx context.Context, ic config.Integrati
 	if err != nil {
 		s.abortConfigFlowBestEffort(ctx, flow.FlowID)
 		return fmt.Errorf("submitting reconfigure flow for %s: %w", ic.Domain, err)
+	}
+	res, err = s.waitForFlowProgress(ctx, ic.Domain, res)
+	if err != nil {
+		return err
 	}
 	if len(res.Errors) > 0 || res.Type != "abort" || res.Reason != "reconfigure_successful" {
 		if res.FlowID != "" && res.Type != "abort" {
