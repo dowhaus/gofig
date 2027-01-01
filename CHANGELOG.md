@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/dowhaus/gofig/compare/v0.22.0...v0.22.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **homeassistant:** defer Check when config file does not exist yet ([#80](https://github.com/dowhaus/gofig/issues/80)) ([4867662](https://github.com/dowhaus/gofig/commit/4867662c51d9942eabe614c62cad86dcb8cb9e6f))
+
 ## [0.22.0](https://github.com/dowhaus/gofig/compare/v0.21.0...v0.22.0) (2026-12-31)
 
 
