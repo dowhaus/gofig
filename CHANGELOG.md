@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/dowhaus/gofig/compare/v0.22.1...v0.23.0) (2027-01-01)
+
+
+### Features
+
+* **homeassistant:** support progress config flows and integration removal ([#82](https://github.com/dowhaus/gofig/issues/82)) ([34d883c](https://github.com/dowhaus/gofig/commit/34d883c8a3f7eaac8252798b1700b4aca2cc8d94))
+
 ## [0.22.1](https://github.com/dowhaus/gofig/compare/v0.22.0...v0.22.1) (2027-01-01)
 
 
