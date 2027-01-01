@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dowhaus/gofig/internal/engine"
 	"github.com/dowhaus/gofig/internal/hasync/ha"
 	"github.com/dowhaus/gofig/internal/resource"
 )
@@ -159,10 +160,19 @@ func TestHomeAssistantEnvAndErrors(t *testing.T) {
 		t.Fatal("expected error for directory EnvFile")
 	}
 
-	// Missing config file.
+	// Missing config file defers cleanly in Check so PhaseFiles can write it,
+	// while Apply still fails if the file is absent, and stat errors propagate.
 	hMissingCfg := &resource.HomeAssistant{Config: filepath.Join(dir, "nope.yaml")}
-	if _, _, err := hMissingCfg.Check(context.Background()); err == nil {
-		t.Fatal("expected error for missing config")
+	drifted, detail, err = hMissingCfg.Check(context.Background())
+	if err != nil || drifted || detail != "waiting for config file" {
+		t.Fatalf("Check(missing config) = (%v, %q, %v), want waiting for config file", drifted, detail, err)
+	}
+	if _, err := hMissingCfg.Apply(context.Background()); err == nil {
+		t.Fatal("expected error for missing config in Apply")
+	}
+	hBadCfgPath := &resource.HomeAssistant{Config: "/dev/null/homeassistant.yaml"}
+	if _, _, err := hBadCfgPath.Check(context.Background()); err == nil {
+		t.Fatal("expected stat error for invalid config path")
 	}
 
 	// ExpandConfigEnv error (unresolved ${MISSING_VAR}).
@@ -219,5 +229,57 @@ func TestHomeAssistantEnvAndErrors(t *testing.T) {
 	}
 	if _, _, err := hRunErr.Check(context.Background()); err == nil {
 		t.Fatal("expected Run error")
+	}
+}
+
+func TestHomeAssistantCreatedByFileResource(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "homeassistant.yaml")
+	envFile := writeTestEnv(t, "hass.env", "HASS_URL=http://ha.local:8123\nHASS_TOKEN=tok\n")
+
+	cfgBody := "expose:\n  assistants: [conversation]\n  entities:\n    light.kitchen: true\n"
+	fileRes := &resource.File{
+		IDField: "homeassistant-config",
+		Path:    cfgPath,
+		Content: cfgBody,
+		Mode:    "0644",
+	}
+	fileRes.SetContent([]byte(cfgBody))
+
+	falseVal := false
+	fake := &fakeHAClient{
+		entities: []ha.EntityEntry{
+			{EntityID: "light.kitchen", Options: &ha.EntityOptions{Conversation: &ha.ConversationOptions{ShouldExpose: &falseVal}}},
+		},
+	}
+	haRes := &resource.HomeAssistant{
+		IDField: "homeassistant-reconcile",
+		Config:  cfgPath,
+		EnvFile: envFile,
+		Getenv:  func(string) string { return "" },
+		NewClient: func(string, string, time.Duration) (ha.Client, error) {
+			return fake, nil
+		},
+	}
+
+	eng := &engine.Engine{}
+	rs := []resource.Resource{fileRes, haRes}
+	changes, err := eng.Plan(context.Background(), rs)
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if len(changes) != 2 || changes[0].State != "drift" || changes[1].State != "ok" || changes[1].Detail != "waiting for config file" {
+		t.Fatalf("unexpected plan changes: %+v", changes)
+	}
+
+	results, err := eng.Apply(context.Background(), rs, changes, "run-1", true)
+	if err != nil {
+		t.Fatalf("Apply() error = %v", err)
+	}
+	if len(results) != 2 || !results[0].Changed || !results[1].Changed {
+		t.Fatalf("unexpected apply results: %+v", results)
+	}
+	if len(fake.exposed) != 1 || fake.exposed[0] != "light.kitchen" {
+		t.Fatalf("exposed = %v, want [light.kitchen]", fake.exposed)
 	}
 }
