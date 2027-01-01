@@ -149,7 +149,15 @@ func (h *HomeAssistant) runSync(ctx context.Context, update, diff bool, out io.W
 }
 
 // Check runs the Home Assistant reconciler in dry-run mode (read-only).
+// A missing config file defers cleanly so a file resource in PhaseFiles can
+// create it before Apply re-checks this resource in PhaseExec.
 func (h *HomeAssistant) Check(ctx context.Context) (bool, string, error) {
+	if _, err := os.Stat(h.Config); err != nil {
+		if os.IsNotExist(err) {
+			return false, "waiting for config file", nil
+		}
+		return false, "", err
+	}
 	drifted, _, skipped, err := h.runSync(ctx, false, false, io.Discard)
 	if err != nil {
 		return false, "", err
