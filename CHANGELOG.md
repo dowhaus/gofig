@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.24.0](https://github.com/dowhaus/gofig/compare/v0.23.0...v0.24.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* add native resources, before/after deps, and notify ([#84](https://github.com/dowhaus/gofig/issues/84))
+
+### Features
+
+* add native resources, before/after deps, and notify ([#84](https://github.com/dowhaus/gofig/issues/84)) ([4579ebc](https://github.com/dowhaus/gofig/commit/4579ebcf85faa545435e65e8344d8cae7801d2d9))
+
 ## [0.23.0](https://github.com/dowhaus/gofig/compare/v0.22.1...v0.23.0) (2027-01-01)
 
 
