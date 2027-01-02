@@ -274,6 +274,12 @@ func TestClientWebSocketAndREST(t *testing.T) {
 	if err := c.UpdateEntityArea(ctx, "light.kitchen", &area); err != nil {
 		t.Fatalf("UpdateEntityArea failed: %v", err)
 	}
+	if err := c.UpdateEntityDisabledBy(ctx, "light.kitchen", nil); err != nil {
+		t.Fatalf("UpdateEntityDisabledBy(nil) failed: %v", err)
+	}
+	if err := c.UpdateEntityDisabledBy(ctx, "light.kitchen", new("user")); err != nil {
+		t.Fatalf("UpdateEntityDisabledBy(user) failed: %v", err)
+	}
 	if err := c.UpdateDeviceArea(ctx, "d1", &area); err != nil {
 		t.Fatalf("UpdateDeviceArea failed: %v", err)
 	}
