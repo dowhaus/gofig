@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/dowhaus/gofig/compare/v0.24.1...v0.25.0) (2027-01-02)
+
+
+### Features
+
+* **hasync:** reconcile Home Assistant entity enabled/disabled state ([#88](https://github.com/dowhaus/gofig/issues/88)) ([9743b3a](https://github.com/dowhaus/gofig/commit/9743b3af622fdaa0a8fb35ed2d9572bf02e34c9c))
+
 ## [0.24.1](https://github.com/dowhaus/gofig/compare/v0.24.0...v0.24.1) (2027-01-02)
 
 
