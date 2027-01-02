@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/dowhaus/gofig/compare/v0.24.0...v0.24.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* self-update before loading roles on --sync -u and skip dir chmod when mode omitted ([#86](https://github.com/dowhaus/gofig/issues/86)) ([bd3b8d7](https://github.com/dowhaus/gofig/commit/bd3b8d79b9864857084c8b345005b510a23ded5c))
+
 ## [0.24.0](https://github.com/dowhaus/gofig/compare/v0.23.0...v0.24.0) (2027-01-02)
 
 
