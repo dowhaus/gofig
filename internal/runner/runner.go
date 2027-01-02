@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dowhaus/gofig/internal/bucket"
@@ -100,7 +101,10 @@ func (gitRepo) GenerateKey(ctx context.Context, path, comment string) (string, e
 type Updater interface {
 	Check(ctx context.Context, currentVersion string) (upgrade.Result, error)
 	Apply(ctx context.Context, currentVersion string) (upgrade.Result, error)
+	ApplyVersion(ctx context.Context, currentVersion, targetVersion string) (upgrade.Result, error)
 }
+
+const reexecEnvKey = "GOFIG_REEXEC"
 
 // SyncOptions controls optional preview output during Sync.
 type SyncOptions struct {
@@ -128,6 +132,10 @@ type Runner struct {
 	lookPath     func(string) (string, error)
 	runCmd       func(context.Context, string, ...string) error
 	setenv       func(string, string) error
+	getenv       func(string) string
+	environ      func() []string
+	argv         []string
+	reexec       func(argv0 string, argv, envv []string) error
 }
 
 // Option configures a Runner.
@@ -242,6 +250,25 @@ func WithSetenv(fn func(key, value string) error) Option {
 	}
 }
 
+// WithReexec overrides syscall.Exec used to re-execute gofig after a pre-run
+// self-update.
+func WithReexec(fn func(argv0 string, argv, envv []string) error) Option {
+	return func(r *Runner) {
+		if fn != nil {
+			r.reexec = fn
+		}
+	}
+}
+
+// WithGetenv overrides os.Getenv used to detect a post-update re-exec.
+func WithGetenv(fn func(string) string) Option {
+	return func(r *Runner) {
+		if fn != nil {
+			r.getenv = fn
+		}
+	}
+}
+
 // New constructs a Runner. The config and bucket paths are required.
 func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error) {
 	if configDir == "" {
@@ -266,6 +293,10 @@ func New(configDir, bucketRoot, keyPath string, opts ...Option) (*Runner, error)
 		lookPath:     exec.LookPath,
 		runCmd:       defaultRunCmd,
 		setenv:       os.Setenv,
+		getenv:       os.Getenv,
+		environ:      os.Environ,
+		argv:         os.Args,
+		reexec:       syscall.Exec,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -312,6 +343,57 @@ func (r *Runner) Run(ctx context.Context, assumeYes bool) error {
 	}
 	r.summary.SetCounter("changed", int64(changed))
 	return nil
+}
+
+// SyncAndRun syncs the config repo, upgrades and re-execs gofig before loading
+// roles when update mode is enabled and a newer (or pinned) release is
+// available, then runs convergence. Re-exec'd invocations skip the redundant
+// sync/update step and proceed directly to Run.
+func (r *Runner) SyncAndRun(ctx context.Context, opts SyncOptions, assumeYes bool) error {
+	if r.getenv(reexecEnvKey) == "" {
+		if err := r.syncRepo(ctx, opts); err != nil {
+			return err
+		}
+		if r.update {
+			reexeced, err := r.selfUpdateAndReexec(ctx)
+			if err != nil || reexeced {
+				return err
+			}
+		} else {
+			r.checkSelfUpdate(ctx)
+		}
+	}
+	return r.Run(ctx, assumeYes)
+}
+
+func (r *Runner) selfUpdateAndReexec(ctx context.Context) (bool, error) {
+	if r.version == "" || r.version == "dev" {
+		return false, nil
+	}
+	pinned := config.PinnedGofigVersion(r.configDir)
+	var (
+		res upgrade.Result
+		err error
+	)
+	if pinned != "" {
+		res, err = r.updater.ApplyVersion(ctx, r.version, pinned)
+	} else {
+		res, err = r.updater.Apply(ctx, r.version)
+	}
+	if err != nil {
+		slog.Warn("pre-run self-update failed; continuing with current binary", "version", r.version, "pinned", pinned, "err", err)
+		r.summary.AddWarning(fmt.Sprintf("gofig self-update failed (%v); continuing with %s", err, r.version))
+		return false, nil
+	}
+	if !res.Updated {
+		return false, nil
+	}
+	slog.Info("updated gofig before run; re-executing", "from", res.Current, "to", res.Latest, "target", res.Target)
+	env := append(r.environ(), reexecEnvKey+"=1")
+	if err := r.reexec(res.Target, r.argv, env); err != nil {
+		return false, fmt.Errorf("re-exec updated gofig (%s): %w", res.Target, err)
+	}
+	return true, nil
 }
 
 // Sync fetches the upstream config hash and brings the checkout up to date in
@@ -576,6 +658,14 @@ func (r *Runner) SelfUpdate(ctx context.Context) error {
 
 func (r *Runner) checkSelfUpdate(ctx context.Context) {
 	if r.version == "" || r.version == "dev" {
+		return
+	}
+	if pinned := config.PinnedGofigVersion(r.configDir); pinned != "" {
+		cur := "v" + strings.TrimPrefix(strings.TrimSpace(r.version), "v")
+		want := "v" + strings.TrimPrefix(strings.TrimSpace(pinned), "v")
+		if cur != want {
+			r.summary.AddLinef("gofig update available: %s -> %s; run `gofig self-update -u`", cur, want)
+		}
 		return
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)

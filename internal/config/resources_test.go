@@ -236,3 +236,34 @@ func TestLoadNativeErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestPinnedGofigVersion(t *testing.T) {
+	// Missing gofig.yaml -> empty.
+	if got := config.PinnedGofigVersion(t.TempDir()); got != "" {
+		t.Fatalf("missing = %q", got)
+	}
+	// Invalid yaml -> empty.
+	dBad := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dBad, "gofig.yaml"), []byte(":::["), 0o644)
+	if got := config.PinnedGofigVersion(dBad); got != "" {
+		t.Fatalf("bad yaml = %q", got)
+	}
+	// Top-level gofig_version wins over defaults.vars.gofig_version.
+	dTop := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dTop, "gofig.yaml"), []byte("version: 1\ngofig_version: v0.25.0\ndefaults:\n  vars:\n    gofig_version: v0.24.0\n"), 0o644)
+	if got := config.PinnedGofigVersion(dTop); got != "v0.25.0" {
+		t.Fatalf("top-level = %q", got)
+	}
+	// Falls back to defaults.vars.gofig_version.
+	dVar := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dVar, "gofig.yaml"), []byte("version: 1\ndefaults:\n  vars:\n    gofig_version: v0.24.1\n"), 0o644)
+	if got := config.PinnedGofigVersion(dVar); got != "v0.24.1" {
+		t.Fatalf("defaults.vars = %q", got)
+	}
+	// Neither set -> empty.
+	dNone := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dNone, "gofig.yaml"), []byte("version: 1\n"), 0o644)
+	if got := config.PinnedGofigVersion(dNone); got != "" {
+		t.Fatalf("none = %q", got)
+	}
+}

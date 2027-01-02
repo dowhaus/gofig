@@ -25,9 +25,7 @@ func runCmd(c *apprun.Cmd) func() error {
 			return err
 		}
 		if syncRepo {
-			if err := r.Sync(c.Context(), runner.SyncOptions{Diff: diff}); err != nil {
-				return err
-			}
+			return r.SyncAndRun(c.Context(), runner.SyncOptions{Diff: diff}, c.GetBool("yes"))
 		}
 		return r.Run(c.Context(), c.GetBool("yes"))
 	}

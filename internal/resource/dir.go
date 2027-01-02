@@ -143,7 +143,7 @@ func (d *Dir) check() (bool, string, fs.FileMode, error) {
 		if !st.IsDir() {
 			return false, "", 0, fmt.Errorf("dir %s: %s exists and is not a directory", d.ID(), p)
 		}
-		if st.Mode().Perm() != wantMode.Perm() {
+		if d.Mode != "" && st.Mode().Perm() != wantMode.Perm() {
 			return true, fmt.Sprintf("%s: mode %04o -> %04o", p, st.Mode().Perm(), wantMode.Perm()), wantMode, nil
 		}
 		if drifted, detail, err := checkOwnership(d.idLookup(), p, st, d.Owner, d.Group); err != nil || drifted {
@@ -177,8 +177,10 @@ func (d *Dir) Apply(_ context.Context) (bool, error) {
 		if err := os.MkdirAll(p, wantMode.Perm()); err != nil {
 			return false, err
 		}
-		if err := os.Chmod(p, wantMode.Perm()); err != nil {
-			return false, err
+		if d.Mode != "" {
+			if err := os.Chmod(p, wantMode.Perm()); err != nil {
+				return false, err
+			}
 		}
 		if uid != -1 || gid != -1 {
 			if err := d.chown(p, uid, gid); err != nil {

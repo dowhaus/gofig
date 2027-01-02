@@ -70,6 +70,10 @@ notice without failing or auto-installing.
 
 `gofig run` reads only the local config directory and never invokes git or
 contacts the network, so hosts can still converge when GitHub is unreachable.
+Pass `--sync` to sync the config repo first; with `--sync -u` on a released
+binary, `gofig` also updates itself (to `gofig_version` from `gofig.yaml`, or
+the latest release when unpinned) and re-execs before parsing roles so new
+resource types take effect in the same run.
 Without `-u` it plans and prints drift (pass `--diff` / `-d` or `--verbose` to
 include unified diffs for drifted files); with `-u` it applies changes, asking
 for confirmation unless `-y` / `--yes` is passed.
