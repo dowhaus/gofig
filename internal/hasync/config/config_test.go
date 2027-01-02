@@ -37,6 +37,8 @@ expose:
 aliases:
   light.kitchen:
     - Kitchen Light
+enabled:
+  camera.package_minor: true
 cleanup:
   restored:
     platforms: [esphome]
@@ -123,6 +125,10 @@ func TestFromAppConfErrors(t *testing.T) {
 			setup: func(c *appconf.Config) { c.Set("areas", "not-a-map", appconf.SourceFile) },
 		},
 		{
+			name:  "bad enabled type",
+			setup: func(c *appconf.Config) { c.Set("enabled", "not-a-map", appconf.SourceFile) },
+		},
+		{
 			name:  "bad cleanup type",
 			setup: func(c *appconf.Config) { c.Set("cleanup", "not-an-object", appconf.SourceFile) },
 		},
@@ -172,6 +178,10 @@ func TestFromAppConfErrors(t *testing.T) {
 		{
 			name:  "empty alias entity_id",
 			setup: func(c *appconf.Config) { c.Set("aliases", map[string]any{" ": []string{"a"}}, appconf.SourceFile) },
+		},
+		{
+			name:  "empty enabled entity_id",
+			setup: func(c *appconf.Config) { c.Set("enabled", map[string]any{" ": true}, appconf.SourceFile) },
 		},
 		{
 			name: "empty expose entity_id",

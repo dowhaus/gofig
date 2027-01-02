@@ -29,6 +29,7 @@ type Config struct {
 	Expose                 *ExposeConfig                 `json:"expose,omitempty" yaml:"expose,omitempty"`
 	Aliases                map[string][]string           `json:"aliases,omitempty" yaml:"aliases,omitempty"`
 	Areas                  map[string]string             `json:"areas,omitempty" yaml:"areas,omitempty"`
+	Enabled                map[string]bool               `json:"enabled,omitempty" yaml:"enabled,omitempty"` //nolint:nosetmap // boolean enabled state per entity_id, not a set
 	Cleanup                *CleanupConfig                `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
 }
 
@@ -138,7 +139,7 @@ func LoadFile(path string) (*Config, error) {
 }
 
 func hasManifestKeys(appCfg *appconf.Config) bool {
-	for _, key := range []string{"application_credentials", "integrations", "ignore", "report_unmanaged", "subentries", "assist", "expose", "aliases", "areas", "cleanup"} {
+	for _, key := range []string{"application_credentials", "integrations", "ignore", "report_unmanaged", "subentries", "assist", "expose", "aliases", "areas", "enabled", "cleanup"} {
 		if raw, ok := appCfg.Get(key); ok && raw != nil {
 			return true
 		}
@@ -179,6 +180,9 @@ func FromAppConf(appCfg *appconf.Config) (*Config, error) {
 	}
 	if err := decodeField(appCfg, "areas", &cfg.Areas); err != nil {
 		return nil, fmt.Errorf("parsing areas: %w", err)
+	}
+	if err := decodeField(appCfg, "enabled", &cfg.Enabled); err != nil {
+		return nil, fmt.Errorf("parsing enabled: %w", err)
 	}
 	if err := decodeField(appCfg, "cleanup", &cfg.Cleanup); err != nil {
 		return nil, fmt.Errorf("parsing cleanup: %w", err)
@@ -286,6 +290,11 @@ func (c *Config) validate() error {
 	for entityID := range c.Aliases {
 		if strings.TrimSpace(entityID) == "" {
 			return errors.New("aliases: empty entity_id is not allowed")
+		}
+	}
+	for entityID := range c.Enabled {
+		if strings.TrimSpace(entityID) == "" {
+			return errors.New("enabled: empty entity_id is not allowed")
 		}
 	}
 	if c.Expose != nil {

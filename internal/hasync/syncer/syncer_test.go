@@ -29,6 +29,7 @@ type fakeClient struct {
 	exposeErr     error
 	aliasErr      error
 	entityAreaErr error
+	disabledErr   error
 	deviceAreaErr error
 	removeErr     error
 	listStateErr  error
@@ -70,6 +71,7 @@ type fakeClient struct {
 	unexposed       []string
 	aliases         map[string][]string
 	entityAreas     map[string]*string
+	entityDisabled  map[string]*string
 	deviceAreas     map[string]*string
 	removed         []string
 	ignoredFlows    []string
@@ -182,6 +184,17 @@ func (f *fakeClient) UpdateEntityArea(_ context.Context, entityID string, areaID
 		f.entityAreas = make(map[string]*string)
 	}
 	f.entityAreas[entityID] = areaID
+	return nil
+}
+
+func (f *fakeClient) UpdateEntityDisabledBy(_ context.Context, entityID string, disabledBy *string) error {
+	if f.disabledErr != nil {
+		return f.disabledErr
+	}
+	if f.entityDisabled == nil {
+		f.entityDisabled = make(map[string]*string)
+	}
+	f.entityDisabled[entityID] = disabledBy
 	return nil
 }
 
@@ -1584,5 +1597,86 @@ func TestConfigFlowProgress(t *testing.T) {
 	)
 	if err := sCancel.Run(cancelCtx); !errors.Is(err, context.Canceled) || len(fcCancel.abortedFlows) != 1 {
 		t.Fatalf("expected context canceled with abort: aborted=%v err=%v", fcCancel.abortedFlows, err)
+	}
+}
+
+func TestSyncerEnabled(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cfg := &config.Config{
+		Enabled: map[string]bool{ //nolint:nosetmap // boolean enabled state per entity_id, not a set
+			"camera.already_on":  true,
+			"camera.already_off": false,
+			"camera.enable_me":   true,
+			"camera.disable_me":  false,
+			"camera.missing":     true,
+		},
+	}
+
+	makeEntities := func() []ha.EntityEntry {
+		return []ha.EntityEntry{
+			{EntityID: "camera.already_on"},
+			{EntityID: "camera.already_off", DisabledBy: new("integration")},
+			{EntityID: "camera.enable_me", DisabledBy: new("integration")},
+			{EntityID: "camera.disable_me"},
+		}
+	}
+
+	// Dry-run: reports drift and missing entity warning without mutating.
+	fcDry := &fakeClient{entities: makeEntities()}
+	var dryOut bytes.Buffer
+	drySum := runSummary(t)
+	sDry, err := syncer.New(fcDry, cfg, syncer.WithOutput(&dryOut), syncer.WithSummary(drySum))
+	if err != nil {
+		t.Fatalf("syncer.New: %v", err)
+	}
+	if err := sDry.Run(ctx); err != nil {
+		t.Fatalf("dry-run Run: %v", err)
+	}
+	if sDry.Counter("drift") != 2 || sDry.Counter("updated") != 0 || sDry.Counter("warnings") != 1 {
+		t.Fatalf("unexpected dry-run counters: drift=%d updated=%d warnings=%d", sDry.Counter("drift"), sDry.Counter("updated"), sDry.Counter("warnings"))
+	}
+	if len(fcDry.entityDisabled) != 0 {
+		t.Fatalf("expected no updates in dry-run, got %v", fcDry.entityDisabled)
+	}
+	if !strings.Contains(dryOut.String(), "~ enabled camera.enable_me: false -> true") ||
+		!strings.Contains(dryOut.String(), "~ enabled camera.disable_me: true -> false") {
+		t.Fatalf("unexpected dry-run diff:\n%s", dryOut.String())
+	}
+
+	// Update mode: enables integration-disabled entity (nil) and disables enabled entity ("user").
+	fcUpd := &fakeClient{entities: makeEntities()}
+	sUpd, _ := syncer.New(fcUpd, cfg, syncer.WithUpdate(true))
+	if err := sUpd.Run(ctx); err != nil {
+		t.Fatalf("update Run: %v", err)
+	}
+	if sUpd.Counter("updated") != 2 || len(fcUpd.entityDisabled) != 2 {
+		t.Fatalf("expected 2 updates, got counter=%d map=%v", sUpd.Counter("updated"), fcUpd.entityDisabled)
+	}
+	if got, ok := fcUpd.entityDisabled["camera.enable_me"]; !ok || got != nil {
+		t.Fatalf("expected nil disabled_by for camera.enable_me, got ok=%t val=%v", ok, got)
+	}
+	if got, ok := fcUpd.entityDisabled["camera.disable_me"]; !ok || got == nil || *got != "user" {
+		t.Fatalf("expected \"user\" disabled_by for camera.disable_me, got ok=%t val=%v", ok, got)
+	}
+
+	// Strict mode fails on missing entity.
+	fcStrict := &fakeClient{entities: makeEntities()}
+	sStrict, _ := syncer.New(fcStrict, cfg, syncer.WithStrict(true))
+	if err := sStrict.Run(ctx); err == nil || !strings.Contains(err.Error(), "camera.missing") {
+		t.Fatalf("expected strict missing entity error, got %v", err)
+	}
+
+	// Client update error propagates.
+	fcErr := &fakeClient{
+		entities:    makeEntities(),
+		disabledErr: errors.New("ws boom"),
+	}
+	sErr, _ := syncer.New(fcErr, &config.Config{
+		Enabled: map[string]bool{"camera.enable_me": true}, //nolint:nosetmap // boolean enabled state per entity_id, not a set
+	}, syncer.WithUpdate(true))
+	if err := sErr.Run(ctx); err == nil || !strings.Contains(err.Error(), "ws boom") {
+		t.Fatalf("expected update error, got %v", err)
 	}
 }

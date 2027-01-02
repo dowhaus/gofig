@@ -114,8 +114,8 @@ func New(client ha.Client, cfg *config.Config, opts ...Option) (*Syncer, error) 
 }
 
 // Run reconciles application credentials, integrations, discovered flow ignores,
-// subentries, Assist pipelines, conversation exposures, entity aliases, areas,
-// and (when prune is enabled) dead restored entities.
+// subentries, Assist pipelines, entity enabled states, conversation exposures,
+// entity aliases, areas, and (when prune is enabled) dead restored entities.
 func (s *Syncer) Run(ctx context.Context) error {
 	if len(s.cfg.ApplicationCredentials) > 0 {
 		if err := s.reconcileApplicationCredentials(ctx); err != nil {
@@ -146,6 +146,7 @@ func (s *Syncer) Run(ctx context.Context) error {
 	needsEntities := (s.cfg.Expose != nil && len(s.cfg.Expose.Entities) > 0) ||
 		len(s.cfg.Aliases) > 0 ||
 		len(s.cfg.Areas) > 0 ||
+		len(s.cfg.Enabled) > 0 ||
 		(s.prune && s.cfg.Cleanup != nil && s.cfg.Cleanup.Restored != nil)
 	if !needsEntities {
 		return nil
@@ -160,6 +161,11 @@ func (s *Syncer) Run(ctx context.Context) error {
 		byID[e.EntityID] = e
 	}
 
+	if len(s.cfg.Enabled) > 0 {
+		if err := s.reconcileEnabled(ctx, byID); err != nil {
+			return err
+		}
+	}
 	if s.cfg.Expose != nil && len(s.cfg.Expose.Entities) > 0 {
 		if err := s.reconcileExpose(ctx, byID); err != nil {
 			return err
@@ -359,6 +365,48 @@ func (s *Syncer) applyExposeBatch(ctx context.Context, entityIDs []string, shoul
 	}
 	s.incCounter("updated", len(entityIDs))
 	slog.Info("updated entity exposures", "should_expose", shouldExpose, "count", len(entityIDs))
+	return nil
+}
+
+func (s *Syncer) reconcileEnabled(ctx context.Context, byID map[string]ha.EntityEntry) error {
+	entityIDs := make([]string, 0, len(s.cfg.Enabled))
+	for id := range s.cfg.Enabled {
+		entityIDs = append(entityIDs, id)
+	}
+	slices.Sort(entityIDs)
+
+	for _, id := range entityIDs {
+		entry, ok := byID[id]
+		if !ok {
+			if err := s.missingEntity(id, "enabled"); err != nil {
+				return err
+			}
+			continue
+		}
+		cur := entry.DisabledBy == nil
+		want := s.cfg.Enabled[id]
+		if cur == want {
+			slog.Debug("entity enabled state in sync", "entity_id", id, "enabled", want)
+			continue
+		}
+		s.incCounter("drift", 1)
+		s.printf("~ enabled %s: %t -> %t\n", id, cur, want)
+		if s.update {
+			var disabledBy *string
+			if !want {
+				disabledBy = new("user")
+			}
+			if err := s.client.UpdateEntityDisabledBy(ctx, id, disabledBy); err != nil {
+				return fmt.Errorf("updating enabled state for %s: %w", id, err)
+			}
+			s.incCounter("updated", 1)
+			s.addSummaryLine("updated enabled %s (%t -> %t)", id, cur, want)
+			slog.Info("updated entity enabled state", "entity_id", id, "enabled", want)
+		} else {
+			s.addSummaryLine("drift enabled %s (%t -> %t)", id, cur, want)
+			slog.Info("would update entity enabled state", "entity_id", id, "enabled", want)
+		}
+	}
 	return nil
 }
 

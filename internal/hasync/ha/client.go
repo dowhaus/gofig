@@ -36,6 +36,7 @@ type Client interface {
 	ExposeEntities(ctx context.Context, assistants []string, entityIDs []string, shouldExpose bool) error
 	UpdateEntityAliases(ctx context.Context, entityID string, aliases []string) error
 	UpdateEntityArea(ctx context.Context, entityID string, areaID *string) error
+	UpdateEntityDisabledBy(ctx context.Context, entityID string, disabledBy *string) error
 	UpdateDeviceArea(ctx context.Context, deviceID string, areaID *string) error
 	RemoveEntity(ctx context.Context, entityID string) error
 	ListStates(ctx context.Context) ([]EntityState, error)
@@ -183,12 +184,13 @@ type PipelineInput struct {
 
 // EntityEntry represents an entry from config/entity_registry/list.
 type EntityEntry struct {
-	EntityID string         `json:"entity_id"`
-	Platform string         `json:"platform"`
-	Aliases  []string       `json:"aliases"`
-	AreaID   *string        `json:"area_id,omitempty"`
-	DeviceID *string        `json:"device_id,omitempty"`
-	Options  *EntityOptions `json:"options,omitempty"`
+	EntityID   string         `json:"entity_id"`
+	Platform   string         `json:"platform"`
+	Aliases    []string       `json:"aliases"`
+	AreaID     *string        `json:"area_id,omitempty"`
+	DeviceID   *string        `json:"device_id,omitempty"`
+	DisabledBy *string        `json:"disabled_by,omitempty"`
+	Options    *EntityOptions `json:"options,omitempty"`
 }
 
 // DeviceEntry represents an entry from config/device_registry/list.
@@ -387,6 +389,14 @@ func (c *client) UpdateEntityArea(ctx context.Context, entityID string, areaID *
 		"type":      "config/entity_registry/update",
 		"entity_id": entityID,
 		"area_id":   areaID,
+	}, nil)
+}
+
+func (c *client) UpdateEntityDisabledBy(ctx context.Context, entityID string, disabledBy *string) error {
+	return c.call(ctx, map[string]any{
+		"type":        "config/entity_registry/update",
+		"entity_id":   entityID,
+		"disabled_by": disabledBy,
 	}, nil)
 }
 
