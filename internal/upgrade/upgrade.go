@@ -170,6 +170,30 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string) (Result, err
 	if err != nil || !res.Outdated {
 		return res, err
 	}
+	return u.installVersion(ctx, res)
+}
+
+// ApplyVersion downloads, SHA-256 verifies, extracts, and atomically installs
+// targetVersion over the running gofig binary when currentVersion differs.
+// When targetVersion is empty, it falls back to Apply (latest release).
+func (u *Updater) ApplyVersion(ctx context.Context, currentVersion, targetVersion string) (Result, error) {
+	want := normalizeVersion(targetVersion)
+	if want == "" {
+		return u.Apply(ctx, currentVersion)
+	}
+	current := normalizeVersion(currentVersion)
+	res := Result{
+		Current:  current,
+		Latest:   want,
+		Outdated: current != want,
+	}
+	if !res.Outdated {
+		return res, nil
+	}
+	return u.installVersion(ctx, res)
+}
+
+func (u *Updater) installVersion(ctx context.Context, res Result) (Result, error) {
 	target, err := u.targetPath()
 	if err != nil {
 		return res, fmt.Errorf("locate executable: %w", err)

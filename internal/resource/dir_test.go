@@ -71,7 +71,18 @@ func TestDirPresentAbsentModeAndOwnership(t *testing.T) {
 		t.Fatalf("clean apply: changed=%v err=%v", changed, err)
 	}
 
-	// Mode drift detected and fixed.
+	// When Mode is omitted, existing directories with different permissions
+	// (such as NFS mountpoints or Postgres 0700 data dirs) are left untouched.
+	pgDir := filepath.Join(root, "pgdata")
+	if err := os.MkdirAll(pgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dNoMode := &resource.Dir{Path: pgDir}
+	if drifted, detail, err := dNoMode.Check(ctx); err != nil || drifted {
+		t.Fatalf("omitted mode should not drift on existing dir: drifted=%v detail=%q err=%v", drifted, detail, err)
+	}
+
+	// Mode drift detected and fixed when Mode is explicitly set.
 	if err := os.Chmod(d2, 0o700); err != nil {
 		t.Fatal(err)
 	}

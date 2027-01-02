@@ -15,10 +15,13 @@ import (
 )
 
 type fakeUpdater struct {
-	checkRes upgrade.Result
-	checkErr error
-	applyRes upgrade.Result
-	applyErr error
+	checkRes        upgrade.Result
+	checkErr        error
+	applyRes        upgrade.Result
+	applyErr        error
+	applyVersionRes upgrade.Result
+	applyVersionErr error
+	gotTargetVer    string
 }
 
 func (f *fakeUpdater) Check(context.Context, string) (upgrade.Result, error) {
@@ -27,6 +30,11 @@ func (f *fakeUpdater) Check(context.Context, string) (upgrade.Result, error) {
 
 func (f *fakeUpdater) Apply(context.Context, string) (upgrade.Result, error) {
 	return f.applyRes, f.applyErr
+}
+
+func (f *fakeUpdater) ApplyVersion(_ context.Context, _, targetVersion string) (upgrade.Result, error) {
+	f.gotTargetVer = targetVersion
+	return f.applyVersionRes, f.applyVersionErr
 }
 
 type fakeGit struct {
@@ -341,6 +349,175 @@ func TestSyncChecksSelfUpdateBestEffort(t *testing.T) {
 	if s.has("gofig update available") {
 		t.Fatalf("dev build should skip notice:\n%s", s.text())
 	}
+
+	// Pinned gofig_version in gofig.yaml reports drift offline without calling updater.Check.
+	pinnedDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(pinnedDir, "gofig.yaml"), []byte("version: 1\ndefaults:\n  vars:\n    gofig_version: v0.25.0\n"), 0o644)
+	s = newSummary()
+	rPinned, err := runner.New(pinnedDir, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithVersion("v0.24.0"),
+		runner.WithUpdater(&fakeUpdater{checkErr: errors.New("should not be called")}),
+		runner.WithSummary(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rPinned.Sync(ctx, runner.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.has("gofig update available: v0.24.0 -> v0.25.0") {
+		t.Fatalf("missing pinned update notice:\n%s", s.text())
+	}
+}
+
+func TestSyncAndRunSelfUpdatesAndReexecsBeforeLoad(t *testing.T) {
+	ctx := context.Background()
+
+	// Config with an unknown future resource type + pinned gofig_version:
+	// pre-run self-update + re-exec must happen BEFORE config.Load() parses roles!
+	repoDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(repoDir, "gofig.yaml"), []byte("version: 1\ngofig_version: v0.25.0\ndefaults:\n  roles: [future]\nroles:\n  future:\n    - id: x\n      future_resource:\n        foo: bar\n"), 0o644)
+
+	var execTarget string
+	var execEnv []string
+	upd := &fakeUpdater{
+		applyVersionRes: upgrade.Result{Current: "v0.24.0", Latest: "v0.25.0", Target: "/usr/local/bin/gofig", Outdated: true, Updated: true},
+	}
+	r, err := runner.New(repoDir, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithUpdate(true),
+		runner.WithVersion("v0.24.0"),
+		runner.WithUpdater(upd),
+		runner.WithReexec(func(argv0 string, _ []string, envv []string) error {
+			execTarget = argv0
+			execEnv = envv
+			return nil
+		}),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SyncAndRun(ctx, runner.SyncOptions{}, true); err != nil {
+		t.Fatalf("SyncAndRun pinned reexec: %v", err)
+	}
+	if upd.gotTargetVer != "v0.25.0" || execTarget != "/usr/local/bin/gofig" || !strings.Contains(strings.Join(execEnv, "\n"), "GOFIG_REEXEC=1") {
+		t.Fatalf("targetVer=%q execTarget=%q env=%v", upd.gotTargetVer, execTarget, execEnv)
+	}
+
+	// Re-exec failure propagates error.
+	rReexecErr, err := runner.New(repoDir, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithUpdate(true),
+		runner.WithVersion("v0.24.0"),
+		runner.WithUpdater(upd),
+		runner.WithReexec(func(string, []string, []string) error { return errors.New("exec failed") }),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rReexecErr.SyncAndRun(ctx, runner.SyncOptions{}, true); err == nil || !strings.Contains(err.Error(), "re-exec") {
+		t.Fatalf("expected re-exec error, got %v", err)
+	}
+
+	// Valid simple repo for remaining paths.
+	okRepo := t.TempDir()
+	_ = os.WriteFile(filepath.Join(okRepo, "gofig.yaml"), []byte("version: 1\n"), 0o644)
+
+	// Unpinned update mode calls Apply (not ApplyVersion), already up to date -> proceeds to Run.
+	rUnpinned, err := runner.New(okRepo, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithUpdate(true),
+		runner.WithVersion("v0.24.0"),
+		runner.WithUpdater(&fakeUpdater{applyRes: upgrade.Result{Current: "v0.24.0", Latest: "v0.24.0"}}),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rUnpinned.SyncAndRun(ctx, runner.SyncOptions{}, true); err != nil {
+		t.Fatalf("unpinned up-to-date SyncAndRun: %v", err)
+	}
+
+	// Self-update failure warns and continues to Run.
+	s := newSummary()
+	rWarn, err := runner.New(okRepo, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithUpdate(true),
+		runner.WithVersion("v0.24.0"),
+		runner.WithUpdater(&fakeUpdater{applyErr: errors.New("offline")}),
+		runner.WithSummary(s),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rWarn.SyncAndRun(ctx, runner.SyncOptions{}, true); err != nil {
+		t.Fatalf("self-update warning should not fail SyncAndRun: %v", err)
+	}
+	if !strings.Contains(strings.Join(s.warnings, "\n"), "gofig self-update failed") {
+		t.Fatalf("expected self-update warning in summary: %v", s.warnings)
+	}
+
+	// Dev build skips self-update and runs directly.
+	rDev, err := runner.New(okRepo, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithUpdate(true),
+		runner.WithVersion("dev"),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rDev.SyncAndRun(ctx, runner.SyncOptions{}, true); err != nil {
+		t.Fatalf("dev SyncAndRun: %v", err)
+	}
+
+	// Dry-run SyncAndRun checks self-update without applying and runs plan.
+	rDry, err := runner.New(okRepo, t.TempDir(), "",
+		runner.WithGit(&fakeGit{head: "aaa", upstream: "aaa"}),
+		runner.WithVersion("v0.24.0"),
+		runner.WithUpdater(&fakeUpdater{checkRes: upgrade.Result{Current: "v0.24.0", Latest: "v0.25.0", Outdated: true}}),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rDry.SyncAndRun(ctx, runner.SyncOptions{}, true); err != nil {
+		t.Fatalf("dry-run SyncAndRun: %v", err)
+	}
+
+	// Sync error propagates immediately.
+	rSyncErr, err := runner.New(okRepo, t.TempDir(), "",
+		runner.WithGit(&fakeGit{fetchErr: errors.New("fetch failed")}),
+		runner.WithGetenv(func(string) string { return "" }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rSyncErr.SyncAndRun(ctx, runner.SyncOptions{}, true); err == nil {
+		t.Fatal("expected sync error")
+	}
+
+	// GOFIG_REEXEC=1 skips sync/self-update and goes straight to Run.
+	rReexeced, err := runner.New(okRepo, t.TempDir(), "",
+		runner.WithGit(&fakeGit{fetchErr: errors.New("should not fetch on reexec")}),
+		runner.WithUpdate(true),
+		runner.WithVersion("v0.25.0"),
+		runner.WithGetenv(func(k string) string {
+			if k == "GOFIG_REEXEC" {
+				return "1"
+			}
+			return ""
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rReexeced.SyncAndRun(ctx, runner.SyncOptions{}, true); err != nil {
+		t.Fatalf("reexeced SyncAndRun: %v", err)
+	}
 }
 
 func TestSelfUpdateDryRunAndApply(t *testing.T) {
@@ -416,7 +593,7 @@ func TestSelfUpdateDryRunAndApply(t *testing.T) {
 }
 
 func TestNewIgnoresNilDependencies(t *testing.T) {
-	r, err := runner.New(t.TempDir(), t.TempDir(), "", nil, runner.WithGit(nil), runner.WithSummary(nil), runner.WithUpdater(nil), runner.WithVersion(""))
+	r, err := runner.New(t.TempDir(), t.TempDir(), "", nil, runner.WithGit(nil), runner.WithSummary(nil), runner.WithUpdater(nil), runner.WithVersion(""), runner.WithReexec(nil), runner.WithGetenv(nil))
 	if err != nil || r == nil {
 		t.Fatalf("New = %v, %v", r, err)
 	}

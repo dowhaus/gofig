@@ -20,6 +20,47 @@ import (
 	"github.com/dowhaus/gofig/internal/upgrade"
 )
 
+func TestApplyVersion(t *testing.T) {
+	ctx := context.Background()
+	archive := buildTarGz(t, map[string][]byte{"gofig": []byte("new-bin")})
+	target := filepath.Join(t.TempDir(), "gofig")
+	if err := os.WriteFile(target, []byte("old-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Matching version makes no network calls.
+	uNoNet := upgrade.New(
+		upgrade.WithBaseURL("http://127.0.0.1:1"),
+		upgrade.WithExecPath(target),
+	)
+	res, err := uNoNet.ApplyVersion(ctx, "v0.2.0", "0.2.0")
+	if err != nil || res.Updated || res.Outdated {
+		t.Fatalf("matching ApplyVersion: res=%+v err=%v", res, err)
+	}
+
+	// Target version installs exact release without hitting /releases/latest.
+	u := upgrade.New(
+		upgrade.WithBaseURL("https://example.test"),
+		upgrade.WithHTTPClient(newReleaseClient(archive, "")),
+		upgrade.WithPlatform("linux", "amd64"),
+		upgrade.WithExecPath(target),
+	)
+	res, err = u.ApplyVersion(ctx, "v0.1.0", "v0.2.0")
+	if err != nil || !res.Updated || res.Latest != "v0.2.0" || res.Target != target {
+		t.Fatalf("pinned ApplyVersion: res=%+v err=%v", res, err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "new-bin" {
+		t.Fatalf("target content = %q err=%v", got, err)
+	}
+
+	// Empty targetVersion falls back to Apply (latest).
+	res, err = u.ApplyVersion(ctx, "v0.1.0", "")
+	if err != nil || !res.Updated {
+		t.Fatalf("fallback ApplyVersion: res=%+v err=%v", res, err)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

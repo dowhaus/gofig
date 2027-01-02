@@ -19,11 +19,39 @@ import (
 )
 
 type Spec struct {
-	Version  int               `yaml:"version"`
-	Defaults *Host             `yaml:"defaults"`
-	Identity map[string]string `yaml:"identity"` // host UUID -> profile name
-	Hosts    map[string]Host   `yaml:"hosts"`
-	Roles    map[string][]Def  `yaml:"roles"`
+	Version      int               `yaml:"version"`
+	GofigVersion string            `yaml:"gofig_version"`
+	Defaults     *Host             `yaml:"defaults"`
+	Identity     map[string]string `yaml:"identity"` // host UUID -> profile name
+	Hosts        map[string]Host   `yaml:"hosts"`
+	Roles        map[string][]Def  `yaml:"roles"`
+}
+
+// PinnedGofigVersion reads an optional gofig release version pinned in
+// gofig.yaml (top-level gofig_version, falling back to defaults.vars.gofig_version)
+// without loading roles or hosts. This lets an older gofig binary self-update
+// before parsing configs that use newer resource types.
+func PinnedGofigVersion(repoDir string) string {
+	raw, err := os.ReadFile(filepath.Join(repoDir, "gofig.yaml")) //nolint:gosec // repoDir is the configured gofig repo
+	if err != nil {
+		return ""
+	}
+	var header struct {
+		GofigVersion string `yaml:"gofig_version"`
+		Defaults     struct {
+			Vars map[string]any `yaml:"vars"`
+		} `yaml:"defaults"`
+	}
+	if err := yaml.Unmarshal(raw, &header); err != nil {
+		return ""
+	}
+	if v := strings.TrimSpace(header.GofigVersion); v != "" {
+		return v
+	}
+	if v, ok := header.Defaults.Vars["gofig_version"].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 type Host struct {
