@@ -31,7 +31,7 @@ hosts:
 roles:
   common:
     - id: hosts-file
-      file:
+      template:
         path: /etc/hosts.gofig
         source: files/hosts.tmpl
         mode: "0644"
@@ -110,7 +110,7 @@ hosts:
 roles:
   common:
     - id: info
-      file:
+      template:
         path: /etc/info
         source: files/info.tmpl
         mode: "0644"
@@ -271,7 +271,7 @@ defaults:
   keep: yes
 resources:
   - id: common-motd
-    file:
+    template:
       path: /etc/motd
       source: motd.tmpl
       mode: "0644"
@@ -285,12 +285,12 @@ resources:
   port: 80
 resources:
   - id: nginx-conf
-    file:
+    template:
       path: /etc/nginx.conf
       source: site.tmpl
       mode: "0644"
   - id: nginx-secret
-    file:
+    template:
       path: /etc/nginx.key
       source: secrets/key.tmpl
       mode: "0600"
@@ -325,7 +325,7 @@ roles:
         upstream: 127.0.0.1:4000
 resources:
   - id: host-secret
-    file:
+    template:
       path: /etc/host-secret
       source: secrets/host.tmpl
       mode: "0600"

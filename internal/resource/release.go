@@ -26,6 +26,7 @@ const (
 // GitHubRelease installs or updates a binary from a GitHub Release asset,
 // optionally verifying SHA-256 checksums and extracting from a .tar.gz archive.
 type GitHubRelease struct {
+	Meta        `yaml:"-"`
 	IDField     string `yaml:"id"`
 	Repo        string `yaml:"repo"`
 	Version     string `yaml:"version"`

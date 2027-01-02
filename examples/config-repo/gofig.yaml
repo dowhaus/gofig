@@ -36,16 +36,21 @@ roles:
           Managed by gofig. Do not edit by hand.
 
   sshd:
+    - id: admin-user
+      user:
+        name: "{{.Vars.ssh_user}}"
+        shell: /bin/bash
+        groups: [sudo]
     - id: sshd-dropin
-      file:
+      notify: sshd-service:reload
+      template:
         path: /etc/ssh/sshd_config.d/00-gofig.conf
         source: files/sshd/00-gofig.conf.tmpl
         mode: "0644"
         owner: root
         group: root
-        reload: "sshd -t && systemctl reload ssh"
     - id: authorized-keys
-      file:
+      template:
         path: /etc/ssh/gofig/authorized_keys.admin
         source: files/ssh/authorized_keys.tmpl
         mode: "0600"
@@ -54,17 +59,23 @@ roles:
     - id: sshd-service
       service:
         name: ssh
+        validate: sshd -t
 
   docker:
     - id: install-docker
-      exec:
-        command: "apt-get update && apt-get install -y docker.io"
-        onlyif: "! command -v docker"
+      package:
+        names: [docker.io, docker-compose-v2]
     - id: docker-service
       service:
         name: docker
+    - id: gpu-dir
+      when: var:enable_gpu
+      dir:
+        path: /etc/gofig
+        mode: "0700"
     - id: gpu-marker
       when: var:enable_gpu
-      exec:
-        command: "install -d -m0700 /etc/gofig && touch /etc/gofig/gpu-enabled"
-        creates: /etc/gofig/gpu-enabled
+      after: gpu-dir
+      file:
+        path: /etc/gofig/gpu-enabled
+        content: "enabled\n"

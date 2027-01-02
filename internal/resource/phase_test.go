@@ -8,6 +8,8 @@ import (
 
 func TestPhaseString(t *testing.T) {
 	cases := map[resource.Phase]string{
+		resource.PhaseUsers:    "users",
+		resource.PhaseDirs:     "dirs",
 		resource.PhaseFiles:    "files",
 		resource.PhasePackages: "packages",
 		resource.PhaseServices: "services",
