@@ -207,7 +207,7 @@ hosts:
 roles:
   common:
     - id: f
-      file:
+      template:
         path: /tmp/x
         source: files/x.tmpl
 `
@@ -407,7 +407,7 @@ roles:
         asset: gofig_linux_{arch}.tar.gz
         dest: "/usr/local/bin/{{.Host}}-gofig"
     - id: app-file
-      file:
+      template:
         path: "/etc/hooks/{{.Vars.domain}}.sh"
         mode: "0755"
         content: "host={{.Host}}{{if .Vars.update_flag}} -u{{end}}"

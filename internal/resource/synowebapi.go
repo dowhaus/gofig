@@ -18,6 +18,7 @@ const defaultSynoWebAPIBin = "/usr/syno/bin/synowebapi"
 // SynoWebAPI declaratively reconciles a Synology DSM API setting via
 // synowebapi (get -> deep-compare -> merge -> set).
 type SynoWebAPI struct {
+	Meta         `yaml:"-"`
 	IDField      string         `yaml:"id"`
 	API          string         `yaml:"api"`
 	Version      int            `yaml:"version"`

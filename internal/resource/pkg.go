@@ -12,11 +12,15 @@ import (
 	"strings"
 )
 
-// Pkg ensures one or more OS packages are installed via the host package manager.
+// Pkg ensures one or more OS packages are installed or removed via the host
+// package manager.
 type Pkg struct {
-	IDField string   `yaml:"id"`
-	Name    string   `yaml:"name"`
-	Names   []string `yaml:"names"`
+	Meta     `yaml:"-"`
+	IDField  string   `yaml:"id"`
+	Name     string   `yaml:"name"`
+	Names    []string `yaml:"names"`
+	State    string   `yaml:"state"` // "present" (default) | "absent"
+	IDPrefix string   `yaml:"-"`     // defaults to "pkg:" (or "package:" when declared as package)
 
 	LookPath func(string) (string, error)                                           `yaml:"-"`
 	Run      func(ctx context.Context, name string, args ...string) ([]byte, error) `yaml:"-"`
@@ -35,11 +39,22 @@ func (p *Pkg) allNames() []string {
 	return out
 }
 
+func (p *Pkg) state() string {
+	if p.State == "" {
+		return "present"
+	}
+	return p.State
+}
+
 func (p *Pkg) ID() string {
 	if p.IDField != "" {
 		return p.IDField
 	}
-	return "pkg:" + strings.Join(p.allNames(), ",")
+	prefix := p.IDPrefix
+	if prefix == "" {
+		prefix = "pkg:"
+	}
+	return prefix + strings.Join(p.allNames(), ",")
 }
 
 func (p *Pkg) Phase() Phase { return PhasePackages }
@@ -48,7 +63,12 @@ func (p *Pkg) Validate() error {
 	if len(p.allNames()) == 0 {
 		return errors.New("pkg: name or names required")
 	}
-	return nil
+	switch p.state() {
+	case "present", "absent":
+		return nil
+	default:
+		return fmt.Errorf("pkg %s: invalid state %q (want present or absent)", p.ID(), p.State)
+	}
 }
 
 func (p *Pkg) lookPath(name string) (string, error) {
@@ -72,7 +92,8 @@ type pkgDriver struct {
 	listCmd  []string // when set, lists all installed package names (one per line)
 	update   []string
 	install  []string
-	perPkg   bool // when true, invokes install once per package
+	remove   []string
+	perPkg   bool // when true, invokes install/remove once per package
 }
 
 var pkgDrivers = []pkgDriver{
@@ -82,30 +103,35 @@ var pkgDrivers = []pkgDriver{
 		checkCmd: func(pkg string) []string { return []string{"-W", "-f=${Status}", pkg} },
 		update:   []string{"update"},
 		install:  []string{"install", "-y"},
+		remove:   []string{"remove", "-y"},
 	},
 	{
 		bin:      "apk",
 		checkBin: "apk",
 		checkCmd: func(pkg string) []string { return []string{"info", "-e", pkg} },
 		install:  []string{"add", "--no-cache"},
+		remove:   []string{"del"},
 	},
 	{
 		bin:      "dnf",
 		checkBin: "rpm",
 		checkCmd: func(pkg string) []string { return []string{"-q", pkg} },
 		install:  []string{"install", "-y"},
+		remove:   []string{"remove", "-y"},
 	},
 	{
 		bin:      "yum",
 		checkBin: "rpm",
 		checkCmd: func(pkg string) []string { return []string{"-q", pkg} },
 		install:  []string{"install", "-y"},
+		remove:   []string{"remove", "-y"},
 	},
 	{
 		bin:      "synopkg",
 		checkBin: "synopkg",
 		listCmd:  []string{"list", "--name"},
 		install:  []string{"install_from_server"},
+		remove:   []string{"uninstall"},
 		perPkg:   true,
 	},
 }
@@ -136,11 +162,11 @@ func synopkgFailed(out []byte) bool {
 	}
 }
 
-func (p *Pkg) missingPackages(ctx context.Context, d pkgDriver) ([]string, error) {
+func (p *Pkg) partitionPackages(ctx context.Context, d pkgDriver) (present, missing []string, err error) {
 	if len(d.listCmd) > 0 {
 		out, err := p.run(ctx, d.checkBin, d.listCmd...)
 		if err != nil {
-			return nil, fmt.Errorf("%s list: %w: %s", d.checkBin, err, strings.TrimSpace(string(out)))
+			return nil, nil, fmt.Errorf("%s list: %w: %s", d.checkBin, err, strings.TrimSpace(string(out)))
 		}
 		var installed []string
 		for line := range strings.SplitSeq(string(out), "\n") {
@@ -148,20 +174,22 @@ func (p *Pkg) missingPackages(ctx context.Context, d pkgDriver) ([]string, error
 				installed = append(installed, name)
 			}
 		}
-		var missing []string
 		for _, name := range p.allNames() {
-			if !slices.Contains(installed, name) {
+			if slices.Contains(installed, name) {
+				present = append(present, name)
+			} else {
 				missing = append(missing, name)
 			}
 		}
-		return missing, nil
+		return present, missing, nil
 	}
-	var missing []string
 	for _, name := range p.allNames() {
 		out, err := p.run(ctx, d.checkBin, d.checkCmd(name)...)
 		if err == nil {
 			if d.bin == "apt-get" && !strings.Contains(string(out), "install ok installed") {
 				missing = append(missing, name)
+			} else {
+				present = append(present, name)
 			}
 			continue
 		}
@@ -170,9 +198,9 @@ func (p *Pkg) missingPackages(ctx context.Context, d pkgDriver) ([]string, error
 			missing = append(missing, name)
 			continue
 		}
-		return nil, fmt.Errorf("%s check %s: %w", d.checkBin, name, err)
+		return nil, nil, fmt.Errorf("%s check %s: %w", d.checkBin, name, err)
 	}
-	return missing, nil
+	return present, missing, nil
 }
 
 func (p *Pkg) Check(ctx context.Context) (bool, string, error) {
@@ -180,10 +208,16 @@ func (p *Pkg) Check(ctx context.Context) (bool, string, error) {
 	if err != nil {
 		return false, "", err
 	}
-	slog.Debug("checking packages", "manager", d.bin, "packages", p.allNames())
-	missing, err := p.missingPackages(ctx, d)
+	slog.Debug("checking packages", "manager", d.bin, "packages", p.allNames(), "state", p.state())
+	present, missing, err := p.partitionPackages(ctx, d)
 	if err != nil {
 		return false, "", err
+	}
+	if p.state() == "absent" {
+		if len(present) == 0 {
+			return false, "", nil
+		}
+		return true, "installed: " + strings.Join(present, ", "), nil
 	}
 	if len(missing) == 0 {
 		return false, "", nil
@@ -196,9 +230,16 @@ func (p *Pkg) Apply(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	missing, err := p.missingPackages(ctx, d)
+	present, missing, err := p.partitionPackages(ctx, d)
 	if err != nil {
 		return false, err
+	}
+	if p.state() == "absent" {
+		if len(present) == 0 {
+			return false, nil
+		}
+		slog.Info("removing packages", "manager", d.bin, "packages", present)
+		return p.runAction(ctx, d, "remove", d.remove, present)
 	}
 	if len(missing) == 0 {
 		return false, nil
@@ -209,22 +250,26 @@ func (p *Pkg) Apply(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("%s update: %w: %s", d.bin, err, strings.TrimSpace(string(out)))
 		}
 	}
+	return p.runAction(ctx, d, "install", d.install, missing)
+}
+
+func (p *Pkg) runAction(ctx context.Context, d pkgDriver, verb string, baseArgs, names []string) (bool, error) {
 	if d.perPkg {
-		for _, name := range missing {
-			args := append(append([]string{}, d.install...), name)
+		for _, name := range names {
+			args := append(append([]string{}, baseArgs...), name)
 			out, err := p.run(ctx, d.bin, args...)
 			if err != nil {
-				return false, fmt.Errorf("%s install %s: %w: %s", d.bin, name, err, strings.TrimSpace(string(out)))
+				return false, fmt.Errorf("%s %s %s: %w: %s", d.bin, verb, name, err, strings.TrimSpace(string(out)))
 			}
 			if d.bin == "synopkg" && synopkgFailed(out) {
-				return false, fmt.Errorf("%s install %s failed: %s", d.bin, name, strings.TrimSpace(string(out)))
+				return false, fmt.Errorf("%s %s %s failed: %s", d.bin, verb, name, strings.TrimSpace(string(out)))
 			}
 		}
 		return true, nil
 	}
-	args := append(append([]string{}, d.install...), missing...)
+	args := append(append([]string{}, baseArgs...), names...)
 	if out, err := p.run(ctx, d.bin, args...); err != nil {
-		return false, fmt.Errorf("%s install: %w: %s", d.bin, err, strings.TrimSpace(string(out)))
+		return false, fmt.Errorf("%s %s: %w: %s", d.bin, verb, err, strings.TrimSpace(string(out)))
 	}
 	return true, nil
 }

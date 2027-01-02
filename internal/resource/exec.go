@@ -12,6 +12,7 @@ import (
 
 // Exec runs a shell command when its guard condition (onlyif, unless, or creates) is met.
 type Exec struct {
+	Meta    `yaml:"-"`
 	IDField string `yaml:"id"`
 	Command string `yaml:"command"`
 	OnlyIf  string `yaml:"onlyif"`  // run when this exits 0
@@ -105,4 +106,18 @@ func (e *Exec) Apply(ctx context.Context) (bool, error) {
 			e.ID(), err, strings.TrimSpace(string(out)))
 	}
 	return true, nil
+}
+
+// ValidateNotifyAction validates notification actions supported by Exec.
+func (e *Exec) ValidateNotifyAction(action string) error {
+	if action != "" && action != "run" {
+		return fmt.Errorf("exec %s: unsupported notify action %q (want empty or run)", e.ID(), action)
+	}
+	return nil
+}
+
+// Notify executes the command in response to a change notification.
+func (e *Exec) Notify(ctx context.Context, _ string) error {
+	_, err := e.Apply(ctx)
+	return err
 }

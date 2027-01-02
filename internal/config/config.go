@@ -35,6 +35,31 @@ type Host struct {
 	Backup    *BackupSpec    `yaml:"backup"`
 }
 
+// StringList decodes either a single YAML string or a sequence of strings.
+type StringList []string
+
+// UnmarshalYAML accepts a scalar string or a YAML sequence of strings.
+func (s *StringList) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		var single string
+		if err := value.Decode(&single); err != nil {
+			return err
+		}
+		if single == "" {
+			*s = nil
+			return nil
+		}
+		*s = []string{single}
+		return nil
+	}
+	var list []string
+	if err := value.Decode(&list); err != nil {
+		return err
+	}
+	*s = list
+	return nil
+}
+
 // RoleRef references a role by name, optionally with host-scoped variable overrides.
 type RoleRef struct {
 	Name string
@@ -87,19 +112,33 @@ type roleSpec struct {
 	backup    *BackupSpec
 }
 
-// Def is one declared resource. Exactly one of File, Exec, Service, Pkg,
-// GitHubRelease, Compose, HomeAssistant, or SynoWebAPI is set.
+// Def is one declared resource. Exactly one resource type field must be set.
 type Def struct {
 	ID            string                  `yaml:"id"`
 	When          string                  `yaml:"when"`
+	Before        StringList              `yaml:"before"`
+	After         StringList              `yaml:"after"`
+	Notify        StringList              `yaml:"notify"`
 	File          *resource.File          `yaml:"file"`
-	Exec          *resource.Exec          `yaml:"exec"`
-	Service       *resource.Service       `yaml:"service"`
+	Template      *resource.File          `yaml:"template"`
+	Dir           *resource.Dir           `yaml:"dir"`
+	User          *resource.User          `yaml:"user"`
+	Package       *resource.Pkg           `yaml:"package"`
 	Pkg           *resource.Pkg           `yaml:"pkg"`
-	GitHubRelease *resource.GitHubRelease `yaml:"github_release"`
+	Service       *resource.Service       `yaml:"service"`
+	DockerService *resource.Compose       `yaml:"docker_service"`
 	Compose       *resource.Compose       `yaml:"compose"`
+	Cron          *resource.Cron          `yaml:"cron"`
+	RemoteFile    *resource.RemoteFile    `yaml:"remote_file"`
+	GitHubRelease *resource.GitHubRelease `yaml:"github_release"`
+	Exec          *resource.Exec          `yaml:"exec"`
 	HomeAssistant *resource.HomeAssistant `yaml:"homeassistant"`
 	SynoWebAPI    *resource.SynoWebAPI    `yaml:"synowebapi"`
+}
+
+type metaResource interface {
+	resource.Resource
+	resource.MetaSetter
 }
 
 type Facts struct {
@@ -432,15 +471,22 @@ func truthy(v any) bool {
 }
 
 func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath string) (resource.Resource, error) {
-	var chosen resource.Resource
+	var chosen metaResource
 	n := 0
 	for _, set := range []bool{
 		def.File != nil,
-		def.Exec != nil,
-		def.Service != nil,
+		def.Template != nil,
+		def.Dir != nil,
+		def.User != nil,
+		def.Package != nil,
 		def.Pkg != nil,
-		def.GitHubRelease != nil,
+		def.Service != nil,
+		def.DockerService != nil,
 		def.Compose != nil,
+		def.Cron != nil,
+		def.RemoteFile != nil,
+		def.GitHubRelease != nil,
+		def.Exec != nil,
 		def.HomeAssistant != nil,
 		def.SynoWebAPI != nil,
 	} {
@@ -449,10 +495,11 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		}
 	}
 	if n != 1 {
-		return nil, fmt.Errorf("resource %q must set exactly one of file, exec, service, pkg, github_release, compose, homeassistant, synowebapi", def.ID)
+		return nil, fmt.Errorf("resource %q must set exactly one resource type", def.ID)
 	}
 
 	var fields []*string
+	isTemplate := false
 	switch {
 	case def.File != nil:
 		f := *def.File
@@ -460,35 +507,108 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 			f.IDField = def.ID
 		}
 		chosen = &f
-		fields = []*string{&f.Path, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.PostReload, &f.Decrypt}
-	case def.Exec != nil:
-		e := *def.Exec
+		fields = []*string{&f.Path, &f.State, &f.Source, &f.Link, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.PostReload, &f.Decrypt}
+	case def.Template != nil:
+		f := *def.Template
 		if def.ID != "" {
-			e.IDField = def.ID
+			f.IDField = def.ID
 		}
-		chosen = &e
-		fields = []*string{&e.Command, &e.OnlyIf, &e.Unless, &e.Creates}
+		f.IDPrefix = "template:"
+		if f.Decrypt != "" || f.Link != "" || f.State == "absent" {
+			return nil, fmt.Errorf("template %q: decrypt, link, and state absent are only supported on file resources", f.ID())
+		}
+		isTemplate = true
+		chosen = &f
+		fields = []*string{&f.Path, &f.State, &f.Source, &f.Content, &f.Mode, &f.Owner, &f.Group, &f.Reload, &f.PostReload}
+	case def.Dir != nil:
+		d := *def.Dir
+		if def.ID != "" {
+			d.IDField = def.ID
+		}
+		d.Paths = slices.Clone(d.Paths)
+		chosen = &d
+		fields = make([]*string, 0, 5+len(d.Paths))
+		fields = append(fields, &d.Path, &d.Mode, &d.Owner, &d.Group, &d.State)
+		for i := range d.Paths {
+			fields = append(fields, &d.Paths[i])
+		}
+	case def.User != nil:
+		u := *def.User
+		if def.ID != "" {
+			u.IDField = def.ID
+		}
+		u.Groups = slices.Clone(u.Groups)
+		chosen = &u
+		fields = make([]*string, 0, 6+len(u.Groups))
+		fields = append(fields, &u.Name, &u.State, &u.Home, &u.Shell, &u.UID, &u.GID)
+		for i := range u.Groups {
+			fields = append(fields, &u.Groups[i])
+		}
+	case def.Package != nil || def.Pkg != nil:
+		src := def.Pkg
+		prefix := "pkg:"
+		if def.Package != nil {
+			src = def.Package
+			prefix = "package:"
+		}
+		p := *src
+		if def.ID != "" {
+			p.IDField = def.ID
+		}
+		p.IDPrefix = prefix
+		p.Names = slices.Clone(p.Names)
+		chosen = &p
+		fields = make([]*string, 0, 2+len(p.Names))
+		fields = append(fields, &p.Name, &p.State)
+		for i := range p.Names {
+			fields = append(fields, &p.Names[i])
+		}
 	case def.Service != nil:
 		s := *def.Service
 		if def.ID != "" {
 			s.IDField = def.ID
 		}
 		chosen = &s
-		fields = []*string{&s.Name}
-	case def.Pkg != nil:
-		p := *def.Pkg
+		fields = []*string{&s.Name, &s.State, &s.ValidateCmd, &s.NotifyAction}
+	case def.DockerService != nil || def.Compose != nil:
+		src := def.Compose
+		prefix := "compose:"
+		if def.DockerService != nil {
+			src = def.DockerService
+			prefix = "docker_service:"
+		}
+		c := *src
 		if def.ID != "" {
-			p.IDField = def.ID
+			c.IDField = def.ID
 		}
-		if len(p.Names) > 0 {
-			p.Names = append([]string(nil), p.Names...)
+		c.IDPrefix = prefix
+		chosen = &c
+		fields = []*string{&c.File, &c.EnvFile, &c.Project, &c.State, &c.NotifyAction}
+	case def.Cron != nil:
+		c := *def.Cron
+		if def.ID != "" {
+			c.IDField = def.ID
 		}
-		chosen = &p
-		fields = make([]*string, 0, 1+len(p.Names))
-		fields = append(fields, &p.Name)
-		for i := range p.Names {
-			fields = append(fields, &p.Names[i])
+		if len(c.Env) > 0 {
+			env := make(map[string]string, len(c.Env))
+			for k, v := range c.Env {
+				rv, err := renderString(def.ID, facts, v)
+				if err != nil {
+					return nil, err
+				}
+				env[k] = rv
+			}
+			c.Env = env
 		}
+		chosen = &c
+		fields = []*string{&c.Name, &c.State, &c.Schedule, &c.User, &c.Command, &c.Shell, &c.PathEnv, &c.MailTo, &c.Lock}
+	case def.RemoteFile != nil:
+		rf := *def.RemoteFile
+		if def.ID != "" {
+			rf.IDField = def.ID
+		}
+		chosen = &rf
+		fields = []*string{&rf.URL, &rf.Dest, &rf.SHA256, &rf.SHA256URL, &rf.Version, &rf.VersionFile, &rf.Mode, &rf.Owner, &rf.Group, &rf.Subpath}
 	case def.GitHubRelease != nil:
 		g := *def.GitHubRelease
 		if def.ID != "" {
@@ -496,21 +616,19 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		}
 		chosen = &g
 		fields = []*string{&g.Repo, &g.Version, &g.Asset, &g.Checksums, &g.Binary, &g.Dest, &g.VersionFile}
-	case def.Compose != nil:
-		c := *def.Compose
+	case def.Exec != nil:
+		e := *def.Exec
 		if def.ID != "" {
-			c.IDField = def.ID
+			e.IDField = def.ID
 		}
-		chosen = &c
-		fields = []*string{&c.File, &c.EnvFile}
+		chosen = &e
+		fields = []*string{&e.Command, &e.OnlyIf, &e.Unless, &e.Creates}
 	case def.HomeAssistant != nil:
 		h := *def.HomeAssistant
 		if def.ID != "" {
 			h.IDField = def.ID
 		}
-		if len(h.EnvFiles) > 0 {
-			h.EnvFiles = append([]string(nil), h.EnvFiles...)
-		}
+		h.EnvFiles = slices.Clone(h.EnvFiles)
 		chosen = &h
 		fields = make([]*string, 0, 2+len(h.EnvFiles))
 		fields = append(fields, &h.Config, &h.EnvFile)
@@ -522,9 +640,7 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		if def.ID != "" {
 			sw.IDField = def.ID
 		}
-		if len(sw.PreserveKeys) > 0 {
-			sw.PreserveKeys = append([]string(nil), sw.PreserveKeys...)
-		}
+		sw.PreserveKeys = slices.Clone(sw.PreserveKeys)
 		if sw.Params != nil {
 			rendered, err := renderAnyMap(def.ID, facts, sw.Params)
 			if err != nil {
@@ -536,9 +652,24 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		fields = []*string{&sw.API, &sw.GetMethod, &sw.SetMethod}
 	}
 
+	before := slices.Clone([]string(def.Before))
+	after := slices.Clone([]string(def.After))
+	notify := slices.Clone([]string(def.Notify))
+	for i := range before {
+		fields = append(fields, &before[i])
+	}
+	for i := range after {
+		fields = append(fields, &after[i])
+	}
+	for i := range notify {
+		fields = append(fields, &notify[i])
+	}
+
 	if err := renderFields(def.ID, facts, fields...); err != nil {
 		return nil, err
 	}
+	chosen.SetMeta(before, after, notify)
+
 	if f, ok := chosen.(*resource.File); ok && f.Source != "" {
 		path, err := resolveSourcePath(repoDir, baseDir, f.Source)
 		if err != nil {
@@ -548,7 +679,8 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 		if err != nil {
 			return nil, err
 		}
-		if f.Decrypt == "age" {
+		switch {
+		case f.Decrypt == "age":
 			slog.Debug("decrypting age secret", "id", def.ID, "source", path)
 			f.Sensitive = true
 			plain, err := secret.Decrypt(raw, ageKeyPath)
@@ -556,24 +688,31 @@ func materialize(def Def, repoDir, baseDir string, facts Facts, ageKeyPath strin
 				return nil, fmt.Errorf("decrypt %s: %w", f.Source, err)
 			}
 			f.SetContent(plain)
-		} else {
+		case isTemplate:
 			slog.Debug("rendering template", "id", def.ID, "source", path)
 			rendered, err := executeTemplate(filepath.Base(path), path, string(raw), facts)
 			if err != nil {
 				return nil, err
 			}
 			f.SetContent([]byte(rendered))
+		default:
+			slog.Debug("reading raw file", "id", def.ID, "source", path)
+			f.SetContent(raw)
 		}
 	}
 	return chosen, chosen.Validate()
 }
 
+func renderString(name string, facts Facts, raw string) (string, error) {
+	if !strings.Contains(raw, "{{") {
+		return raw, nil
+	}
+	return executeTemplate(name, name, raw, facts)
+}
+
 func renderFields(name string, facts Facts, fields ...*string) error {
 	for _, f := range fields {
-		if !strings.Contains(*f, "{{") {
-			continue
-		}
-		rendered, err := executeTemplate(name, name, *f, facts)
+		rendered, err := renderString(name, facts, *f)
 		if err != nil {
 			return err
 		}

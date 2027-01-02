@@ -27,7 +27,7 @@ func TestComposeValidationAndMetadata(t *testing.T) {
 	if c.ID() != "mealie-up" {
 		t.Fatalf("unexpected custom ID: %q", c.ID())
 	}
-	if c.Phase() != resource.PhaseExec {
+	if c.Phase() != resource.PhaseServices {
 		t.Fatalf("unexpected phase: %v", c.Phase())
 	}
 }

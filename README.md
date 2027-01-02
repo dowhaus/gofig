@@ -122,15 +122,30 @@ roles:
 vars:                            # optional role defaults
   permit_root: "no"
 resources:
+  - id: admin-user
+    user:
+      name: admin
+      shell: /bin/bash
+      groups: [sudo]
   - id: sshd-dropin
-    file:
+    notify: sshd-service:reload
+    template:
       path: /etc/ssh/sshd_config.d/00-gofig.conf
       source: 00-gofig.conf.tmpl # resolves in roles/sshd/ first, then repo root (e.g. secrets/...)
       mode: "0644"
       owner: root
       group: root
-      reload: "sshd -t && systemctl reload ssh"
+  - id: sshd-service
+    service:
+      name: ssh
+      validate: sshd -t
 ```
+
+### Resource types & dependencies
+
+Native resource types: `user`, `dir`, `file` (raw static, inline, `decrypt: age`, `link:` symlink, or `state: absent`), `template` (Go `text/template`), `cron`, `remote_file` (with optional SHA-256 verification and archive extraction), `package` (alias `pkg`), `github_release`, `service`, `docker_service` (alias `compose`), `exec`, `homeassistant`, and `synowebapi`.
+
+Every resource supports top-level `before:`, `after:`, and `notify:` (each accepts a single string or a list). Resources run in default phase order (`users` → `dirs` → `files` → `packages` → `services` → `exec`) with `before:`/`after:` overriding phases; `notify:` triggers a `service` (`reload`/`restart`), `docker_service` (`up`/`recreate`/`restart`), or `exec` once at the end of a run when the notifying resource changes.
 
 When `defaults:` is defined, unmapped hosts converge using `defaults` (`{{.Host}}`
 is the host's hostname) and mapped hosts inherit `defaults` merged with their

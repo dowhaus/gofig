@@ -23,6 +23,7 @@ import (
 // ignores, subentries, Assist pipelines, conversation exposures, aliases,
 // areas, and opt-in entity cleanup).
 type HomeAssistant struct {
+	Meta     `yaml:"-"`
 	IDField  string   `yaml:"id"`
 	Config   string   `yaml:"config"`
 	EnvFile  string   `yaml:"env_file"`
